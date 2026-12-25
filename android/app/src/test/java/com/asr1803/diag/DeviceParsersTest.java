@@ -24,6 +24,10 @@ public class DeviceParsersTest {
         return fixture("status1_lv01_ok.xml");
     }
 
+    private String rgw() throws Exception {
+        return fixture("status1_rgw_ok.xml");
+    }
+
     @Test
     public void metrics() throws Exception {
         Map<String, Object> m = DeviceParsers.statusMetrics(DeviceParsers.parseStatus(ok()));
@@ -35,6 +39,61 @@ public class DeviceParsersTest {
         assertEquals(-67, m.get("signal_dbm"));
         assertEquals(82, m.get("battery_percent"));
         assertEquals(1, m.get("sim_slot"));
+    }
+
+    @Test
+    public void rgwMetricsMatchPc() throws Exception {
+        Map<String, Object> m = DeviceParsers.statusMetrics(DeviceParsers.parseStatus(rgw()));
+        assertEquals("860000000000001", m.get("imei"));
+        assertEquals("SNTEST0001", m.get("sn"));
+        assertEquals("89860000000000000001", m.get("iccid"));
+        assertEquals("China Mobile", m.get("operator"));
+        assertEquals("B41", m.get("band"));
+        assertEquals(-75, m.get("signal_dbm"));
+        assertEquals(82, m.get("battery_percent"));
+        assertEquals(1, m.get("sim_slot"));
+    }
+
+    @Test
+    public void rgwCellularIsFlattenedAndWlanIsOptional() throws Exception {
+        Map<String, Object> status = DeviceParsers.parseStatus(rgw());
+        Map<?, ?> wan = (Map<?, ?>) status.get("wan");
+        assertEquals("65", wan.get("rssi"));
+        Map<?, ?> sysinfo = (Map<?, ?>) status.get("sysinfo");
+        assertEquals("ASR1803_RGW_V1.1", sysinfo.get("version_num"));
+        assertTrue(((Map<?, ?>) status.get("wlan")).isEmpty());
+    }
+
+    @Test
+    public void rgwMissingWanIsRejected() {
+        expectDeviceException("<RGW><sysinfo><version_num>x</version_num></sysinfo></RGW>");
+    }
+
+    @Test
+    public void emptyTagsAreSkippedAndOperatorFallsBackToNetworkName() throws Exception {
+        String xml = ok().replace("<ISP_name>中国移动</ISP_name>",
+                "<ISP_name></ISP_name><network_name>中国联通</network_name>");
+        Map<String, Object> m = DeviceParsers.statusMetrics(DeviceParsers.parseStatus(xml));
+        assertEquals("中国联通", m.get("operator"));
+    }
+
+    @Test
+    public void rssiIndexZeroToNinetySevenMapsToDbm() throws Exception {
+        String xml = ok().replace("<rsrp>-67</rsrp>", "<rssi>65</rssi>");
+        assertEquals(-75, DeviceParsers.statusMetrics(DeviceParsers.parseStatus(xml)).get("signal_dbm"));
+    }
+
+    @Test
+    public void batteryConnectNotOneSuppressesPercent() throws Exception {
+        String xml = ok().replace("<sys_mode>LTE</sys_mode>",
+                "<sys_mode>LTE</sys_mode><Battery_connect>0</Battery_connect>");
+        assertNull(DeviceParsers.statusMetrics(DeviceParsers.parseStatus(xml)).get("battery_percent"));
+    }
+
+    @Test
+    public void simSlotFallsBackToSimSlotTag() throws Exception {
+        String xml = ok().replace("<version_flag>1</version_flag>", "<sim_slot>2</sim_slot>");
+        assertEquals(2, DeviceParsers.statusMetrics(DeviceParsers.parseStatus(xml)).get("sim_slot"));
     }
 
     @Test

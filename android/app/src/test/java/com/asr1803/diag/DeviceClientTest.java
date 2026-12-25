@@ -64,6 +64,24 @@ public class DeviceClientTest {
                     + "  </wan>\n"
                     + "</status1>\n";
 
+    private static final String RGW_STATUS_XML =
+            "<RGW>\n"
+                    + "  <sysinfo><device_name>ASR1803</device_name></sysinfo>\n"
+                    + "  <wan>\n"
+                    + "    <IMEI>860000000000001</IMEI>\n"
+                    + "    <SN>SNTEST0001</SN>\n"
+                    + "    <ICCID>89860000000000000001</ICCID>\n"
+                    + "    <network_name>中国移动</network_name>\n"
+                    + "  </wan>\n"
+                    + "</RGW>\n";
+
+    // Inner status lines returned as the body of HTTP 200 login responses by
+    // the LV01 / MF801TC (Mongoose) firmware.
+    private static final String LOGIN_OK_BODY =
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nServer: Mongoose/3.0\r\n\r\n";
+    private static final String LOGIN_FAIL_BODY =
+            "HTTP/1.1 500 OK\r\nContent-Type: text/html\r\nServer: Mongoose/3.0\r\n\r\n";
+
     /** Synthetic truncated PSM fragment carrying both eLink keys. */
     private static final String PSM_TEXT =
             "WMG88.wlan_settings.elink_limit_speed=1;\n"
@@ -300,6 +318,53 @@ public class DeviceClientTest {
         assertEquals(0, fake.core.evilCount);
     }
 
+    // -- real firmware handshake shapes (LV01 / MF801TC, ASR 管理后台) ----
+
+    @Test
+    public void real_device_shapes_are_accepted() throws Exception {
+        // LV01 / MF801TC: 200 + Digest challenge, unauth status1 = 200 with
+        // <login_status>UNAUTHORIZED</login_status>, login body "HTTP/1.1 200 OK".
+        fake.core.realDeviceShapes = true;
+        fake.core.statusWithoutAuth = 200;
+        String xml = client.fetchStatusXml();
+        assertTrue(xml.contains("<RGW>"));
+        assertEquals(1, fake.core.loginCount);
+    }
+
+    @Test
+    public void challenge_with_200_status_is_accepted() throws Exception {
+        fake.core.challengeStatus200 = true;
+        String xml = client.fetchStatusXml();
+        assertTrue(xml.contains("<IMEI>"));
+        assertEquals(1, fake.core.loginCount);
+    }
+
+    @Test
+    public void real_device_inner_500_rejects_wrong_credentials() throws Exception {
+        fake.core.realDeviceShapes = true;
+        fake.core.statusWithoutAuth = 200;
+        DeviceClient wrong = new DeviceClient(fake.baseUrl(), USER, "wrong-password", 3000);
+        try {
+            wrong.fetchStatusXml();
+            fail("inner HTTP/1.1 500 OK must be treated as rejected credentials");
+        } catch (DeviceException expected) {
+            assertTrue(expected.getMessage().contains("登录"));
+        } finally {
+            wrong.close();
+        }
+        // One verified-shape attempt plus the protected-query fallback.
+        assertEquals(2, fake.core.loginCount);
+    }
+
+    @Test
+    public void login_falls_back_to_protected_query_digest() throws Exception {
+        fake.core.loginRequiresQueryProtected = true;
+        String xml = client.fetchStatusXml();
+        assertTrue(xml.contains("<IMEI>"));
+        // First verified-shape login rejected, sample-style fallback accepted.
+        assertEquals(2, fake.core.loginCount);
+    }
+
     @Test
     public void invalid_base_rejected() {
         try {
@@ -393,6 +458,20 @@ public class DeviceClientTest {
         volatile boolean alwaysInvalidStatus;
         volatile boolean redirectStatus;
         volatile Reply nextStatusReply;
+        /**
+         * LV01 / MF801TC (Mongoose) firmware: 200 + Digest challenge on
+         * /login.cgi, unauth status1 returning 200 login_status UNAUTHORIZED,
+         * and login results carried as "HTTP/1.1 200 OK" / "HTTP/1.1 500 OK"
+         * bodies.
+         */
+        volatile boolean realDeviceShapes;
+        /** Return the Digest challenge with HTTP 200 instead of 401. */
+        volatile boolean challengeStatus200;
+        /**
+         * "ASR 管理后台" firmware: the login query response must be the
+         * protected.cgi digest with nc=00000001.
+         */
+        volatile boolean loginRequiresQueryProtected;
 
         volatile boolean invalidateNextPsm;
         volatile String nextPsmMode = "";
@@ -419,18 +498,40 @@ public class DeviceClientTest {
             }
             if (!"Digest".equals(queryParam(rawQuery, "Action"))) {
                 challengeCount++;
-                return Reply.withHeaders(401, "text/plain", "",
+                int status = (realDeviceShapes || challengeStatus200) ? 200 : 401;
+                return Reply.withHeaders(status, "text/plain", "",
                         Collections.singletonMap("WWW-Authenticate", CHALLENGE));
             }
             String auth = authorization == null ? "" : authorization;
             loginCount++;
             lastLoginQuery = rawQuery == null ? "" : rawQuery;
             lastLoginAuth = auth;
-            if (!digestOk(auth, "GET")) {
+            boolean ok = digestOk(auth, "GET") && queryProtectedOk(rawQuery);
+            if (realDeviceShapes) {
+                return Reply.text(200, "text/html", ok ? LOGIN_OK_BODY : LOGIN_FAIL_BODY);
+            }
+            if (!ok) {
                 return Reply.withHeaders(401, "text/plain", "",
                         Collections.singletonMap("WWW-Authenticate", CHALLENGE));
             }
             return Reply.text(200, "text/plain", "OK");
+        }
+
+        private boolean queryProtectedOk(String rawQuery) {
+            if (!loginRequiresQueryProtected) {
+                return true;
+            }
+            String response = queryParam(rawQuery, "response");
+            String cnonce = queryParam(rawQuery, "cnonce");
+            String qop = queryParam(rawQuery, "qop");
+            if (response.isEmpty() || cnonce.isEmpty() || qop.isEmpty()) {
+                return false;
+            }
+            String ha1 = md5(USER + ":" + REALM + ":" + PASSWORD);
+            String ha2 = md5("GET:/cgi/protected.cgi");
+            String expected = md5(ha1 + ":" + NONCE + ":00000001:"
+                    + cnonce + ":" + qop + ":" + ha2);
+            return expected.equals(response);
         }
 
         Reply status(String authorization) {
@@ -440,6 +541,10 @@ public class DeviceClientTest {
             if (auth.isEmpty()) {
                 unauthStatusCount++;
                 int status = statusWithoutAuth;
+                if (realDeviceShapes && status == 200) {
+                    return Reply.text(200, "text/xml",
+                            "<RGW><login_status>UNAUTHORIZED</login_status></RGW>");
+                }
                 boolean html = status == 200 || status == 404;
                 return Reply.text(status, html ? "text/html" : "text/plain",
                         html ? "<html><body>not the device</body></html>" : "");
@@ -463,7 +568,8 @@ public class DeviceClientTest {
                 return Reply.withHeaders(302, "text/plain", "",
                         Collections.singletonMap("Location", "/evil"));
             }
-            return Reply.text(200, "text/xml", STATUS_XML);
+            return Reply.text(200, "text/xml",
+                    realDeviceShapes ? RGW_STATUS_XML : STATUS_XML);
         }
 
         Reply psm(String authorization) {

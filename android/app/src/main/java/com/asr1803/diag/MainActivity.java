@@ -120,6 +120,25 @@ public final class MainActivity extends Activity {
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             return !WebOrigins.isTrusted(request.getUrl().toString());
         }
+
+        @Override
+        public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+            // WebViewClient callbacks run on the UI thread; Bridge's
+            // @JavascriptInterface methods run on the JavaBridge thread and
+            // read this cached state instead of calling WebView.getUrl().
+            Bridge current = bridge;
+            if (current != null) {
+                current.setPageUrl(url);
+            }
+        }
+
+        @Override
+        public void onPageFinished(WebView view, String url) {
+            Bridge current = bridge;
+            if (current != null) {
+                current.setPageUrl(url);
+            }
+        }
     }
 
     /** Map a trusted URL to its path under {@code assets/}, or {@code null}. */

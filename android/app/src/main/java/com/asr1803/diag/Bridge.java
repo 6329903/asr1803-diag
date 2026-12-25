@@ -82,12 +82,24 @@ public final class Bridge {
 
     private Rules rules;
     private volatile boolean closed;
+    /**
+     * Whether the page currently shown in the WebView is the trusted asset
+     * origin. Updated on the UI thread from the WebViewClient callbacks
+     * ({@link #setPageUrl(String)}); the {@code @JavascriptInterface} methods
+     * run on the JavaBridge thread and must not call {@code WebView.getUrl()}.
+     */
+    private volatile boolean pageTrusted;
     private BroadcastReceiver installReceiver;
 
     public Bridge(Activity activity, WebView webView) {
         this.activity = activity;
         this.webView = webView;
         this.prefs = activity.getSharedPreferences(PREFS, Activity.MODE_PRIVATE);
+    }
+
+    /** Called on the UI thread when the WebView starts or finishes a page. */
+    void setPageUrl(String url) {
+        pageTrusted = !closed && WebOrigins.isTrusted(url);
     }
 
     // -- JS entry points -------------------------------------------------
@@ -502,8 +514,9 @@ public final class Bridge {
     }
 
     private boolean trusted() {
-        WebView view = webView;
-        return !closed && view != null && WebOrigins.isTrusted(view.getUrl());
+        // Runs on the WebView JavaBridge thread: never touch WebView methods
+        // here (getUrl() requires the UI thread and would throw).
+        return !closed && pageTrusted;
     }
 
     // -- device access ---------------------------------------------------

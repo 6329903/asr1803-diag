@@ -46,9 +46,16 @@ public final class DeviceParsers {
     }
 
     /**
-     * Parse a {@code status1} document into {@code sysinfo}/{@code wan}/{@code wlan}
-     * tag maps. The root must be {@code <status1>} and contain {@code <sysinfo>}
-     * and {@code <wan>}; {@code <wlan>} is optional.
+     * Parse a status document into {@code sysinfo}/{@code wan}/{@code wlan}
+     * tag maps. Two shapes are supported (mirroring the PC parser):
+     *
+     * <ul>
+     *   <li>{@code <status1>} (LV01 / MF801TC): requires {@code <sysinfo>} and
+     *       {@code <wan>}; {@code <wlan>} is optional.</li>
+     *   <li>{@code <RGW>} (ASR 管理后台 style): requires {@code <wan>}; the
+     *       remaining sections are optional and the nested
+     *       {@code wan.cellular} map is flattened into {@code wan}.</li>
+     * </ul>
      */
     public static Map<String, Object> parseStatus(String xmlText) throws DeviceException {
         if (xmlText == null || xmlText.isEmpty()) {
@@ -62,20 +69,52 @@ public final class DeviceParsers {
         }
 
         Element root = parseSecurely(xmlText).getDocumentElement();
-        if (!"status1".equals(localName(root))) {
-            throw new DeviceException("设备状态 XML 根标签不是 status1");
+        String name = localName(root).toLowerCase(Locale.ROOT);
+        if ("status1".equals(name)) {
+            return parseStatus1(root);
         }
+        if ("rgw".equals(name)) {
+            return parseRgw(root);
+        }
+        throw new DeviceException("设备状态 XML 根标签不是 status1 或 RGW");
+    }
+
+    private static Map<String, Object> parseStatus1(Element root) throws DeviceException {
         Element sysinfo = findChild(root, "sysinfo");
         Element wan = findChild(root, "wan");
         if (sysinfo == null || wan == null) {
             throw new DeviceException("设备状态 XML 缺少 sysinfo 或 wan");
         }
         Element wlan = findChild(root, "wlan");
-
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("sysinfo", tagMap(sysinfo));
         out.put("wan", tagMap(wan));
         out.put("wlan", wlan == null ? new LinkedHashMap<String, String>() : tagMap(wlan));
+        return out;
+    }
+
+    private static Map<String, Object> parseRgw(Element root) throws DeviceException {
+        Element wanEl = findChild(root, "wan");
+        if (wanEl == null) {
+            throw new DeviceException("设备状态 XML 缺少 wan");
+        }
+        Map<String, String> wan = tagMap(wanEl);
+        Element cellular = findChild(wanEl, "cellular");
+        if (cellular != null) {
+            for (Map.Entry<String, String> entry : tagMap(cellular).entrySet()) {
+                if (!wan.containsKey(entry.getKey())) {
+                    wan.put(entry.getKey(), entry.getValue());
+                }
+            }
+        }
+        Element sysinfo = findChild(root, "sysinfo");
+        Element wlan = findChild(root, "wlan");
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("sysinfo", sysinfo == null
+                ? new LinkedHashMap<String, String>() : tagMap(sysinfo));
+        out.put("wan", wan);
+        out.put("wlan", wlan == null
+                ? new LinkedHashMap<String, String>() : tagMap(wlan));
         return out;
     }
 
@@ -92,7 +131,7 @@ public final class DeviceParsers {
         metrics.put("imei", lookup(wan, "IMEI", "imei"));
         metrics.put("sn", lookup(wan, "SN", "sn"));
         metrics.put("iccid", lookup(wan, "ICCID", "iccid"));
-        metrics.put("operator", lookup(wan, "ISP_name", "isp_name", "operator"));
+        metrics.put("operator", lookup(wan, "ISP_name", "isp_name", "operator", "network_name"));
         metrics.put("band", band(wan));
         metrics.put("signal_dbm", signalDbm(wan));
         metrics.put("battery_percent", batteryPercent(wan));
@@ -194,20 +233,18 @@ public final class DeviceParsers {
     }
 
     private static String lookup(Map<String, String> mapping, String... names) {
-        for (String name : names) {
-            String value = mapping.get(name);
-            if (value != null) {
-                return value.trim();
-            }
-        }
         Map<String, String> lowered = new HashMap<>();
         for (Map.Entry<String, String> entry : mapping.entrySet()) {
             lowered.put(entry.getKey().toLowerCase(Locale.ROOT), entry.getValue());
         }
         for (String name : names) {
-            String value = lowered.get(name.toLowerCase(Locale.ROOT));
-            if (value != null) {
-                return value.trim();
+            String value = mapping.get(name);
+            if (value == null) {
+                value = lowered.get(name.toLowerCase(Locale.ROOT));
+            }
+            String text = value == null ? "" : value.trim();
+            if (!text.isEmpty()) {
+                return text;
             }
         }
         return "";
@@ -248,8 +285,15 @@ public final class DeviceParsers {
             }
         }
         Integer rssi = toInt(lookup(wan, "rssi"));
-        if (rssi != null && rssi < 0) {
-            return rssi;
+        if (rssi != null) {
+            if (rssi < 0) {
+                return rssi;
+            }
+            // RGW firmware reports a 0-97 index; the sample tool maps it to
+            // dBm with rssi - 140.
+            if (rssi <= 97) {
+                return rssi - 140;
+            }
         }
         Integer csq = toInt(lookup(wan, "csq"));
         String mode = lookup(wan, "sys_mode", "sysmode", "mode").toUpperCase(Locale.ROOT);
@@ -264,6 +308,10 @@ public final class DeviceParsers {
     }
 
     private static Integer batteryPercent(Map<String, String> wan) {
+        String connect = lookup(wan, "Battery_connect");
+        if (!connect.isEmpty() && !"1".equals(connect)) {
+            return null;
+        }
         for (String name : new String[]{
                 "Battery_voltage", "Battery_percent", "battery_percent", "battery_level", "battery"}) {
             Integer value = toInt(lookup(wan, name));
@@ -275,7 +323,7 @@ public final class DeviceParsers {
     }
 
     private static Integer simSlot(Map<String, String> wan) {
-        Integer value = toInt(lookup(wan, "version_flag"));
+        Integer value = toInt(lookup(wan, "version_flag", "sim_slot"));
         return value != null && (value == 1 || value == 2) ? value : null;
     }
 

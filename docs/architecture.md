@@ -119,11 +119,11 @@
 ### Android 客户端（`android/`）
 
 - Gradle 8.10.2 + AGP 8.7.3，Java 17；`minSdk 24`（Android 7.0）、`targetSdk 35`。运行时第三方依赖只有 Gson（JSON），测试依赖 JUnit 4。
-- 与电脑端共用契约：构建时把 `shared/rules.json` 复制进 APK assets；解析器、自检引擎与连通性探测是同一套规则的 Java 实现，`shared/expected/` 的期望结果用于跨端一致性测试。
-- 设备访问：只用固件自带的默认凭据，且不发送给任何其它主机；首次登录前先做**不发送凭据**的指纹探测（挑战缓存 + TTL），非受支持设备返回 `NotADevice`；会话失效矩阵与电脑端一致（401/403、空 body 带挑战、登录状态异常、PSM 标记、HTML 应答），清缓存后只重登一次。
+- 与电脑端共用契约：构建时把 `shared/rules.json` 复制进 APK assets；解析器（同时支持 `<status1>` 与 `<RGW>` 状态文档）、自检引擎与连通性探测是同一套规则的 Java 实现，`shared/expected/` 的期望结果（含 RGW 黄金用例）用于跨端一致性测试。
+- 设备访问：只用固件自带的默认凭据，且不发送给任何其它主机；首次登录前先做**不发送凭据**的指纹探测（接受 401/403 或 200 + Digest 挑战作为挑战形态，未认证 status1 接受 401/403、200 空正文带挑战或 200 含失效 `login_status`；挑战缓存 + TTL），非受支持设备返回 `NotADevice`；登录同时兼容 Mongoose 内层状态行（`HTTP/1.1 200 OK` / 内层 500 拒绝）与一次性的 `GET:/cgi/protected.cgi` 查询摘要回退；会话失效矩阵与电脑端一致（401/403、空 body 带挑战、登录状态异常、PSM 标记、HTML 应答），清缓存后只重登一次。
 - 设备读写绑定到承载设备 Wi-Fi 的 `Network`（`Network.getSocketFactory()`），不会落到手机的默认路由；设备 Wi-Fi 未连接时直接提示，不尝试读取。
 - 页面运行在单个 WebView 中，由 `WebViewClient` 从合成来源 `https://appassets.asr1803.invalid/` 提供打包在 assets 里的页面；文件/内容访问关闭、混合内容一律禁止，来源之外的请求与外部导航全部拦截。设备接口是明文 HTTP，因此只信任系统 CA，不内置任何自定义 CA。
-- 页面只通过 `AsrBridge` 调用原生方法（自检、概览、连通性、设置、版本、检查更新、下载并安装更新与打开 GitHub 发布页）；每个方法都校验调用页面的受信来源，结果以 JSON 返回并用 `textContent` 渲染，页面自身不发起任何网络请求。
+- 页面只通过 `AsrBridge` 调用原生方法（自检、概览、连通性、设置、版本、检查更新、下载并安装更新与打开 GitHub 发布页）；每个方法都校验调用页面的受信来源（受信状态由 `WebViewClient` 在 UI 线程的 `onPageStarted`/`onPageFinished` 回调更新，桥方法所在的 JavaBridge 线程不调用 `WebView.getUrl()`），结果以 JSON 返回并用 `textContent` 渲染，页面自身不发起任何网络请求。
 - 设置只有设备地址与连通性开关；无账号/密码输入、无服务器、无遥测，除设备地址与用户显式开启的探测目标外不发起任何连接。
 - 单元测试全部在 JVM 上运行（无需真机或模拟器）；真机手机与设备 Wi-Fi 的冒烟步骤见 [`hardware-checklist.md`](hardware-checklist.md)。
 

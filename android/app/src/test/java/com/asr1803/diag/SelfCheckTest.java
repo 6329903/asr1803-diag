@@ -135,6 +135,20 @@ public class SelfCheckTest {
     }
 
     @Test
+    public void rgw_ok_matches_shared_expected() throws Exception {
+        DeviceSource device = device(
+                fixture("status1_rgw_ok.xml"), fixture("mifi_device_lv01_ok.cfg"));
+        Map<String, Object> result = SelfCheck.run(device, rules(), null);
+        assertGolden(result, "selfcheck_rgw_ok.json");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> deviceInfo = (Map<String, Object>) result.get("device");
+        assertEquals("China Mobile", deviceInfo.get("operator"));
+        assertEquals(-75, ((Number) deviceInfo.get("signal_dbm")).intValue());
+        assertEquals(82, ((Number) deviceInfo.get("battery_percent")).intValue());
+        assertEquals("B41", deviceInfo.get("band"));
+    }
+
+    @Test
     public void fail_config_unread_matches_shared_expected() throws Exception {
         Map<String, Object> result = SelfCheck.run(
                 deviceWithFailedConfig(fixture("status1_lv01_battery_fail.xml")), rules(), null);

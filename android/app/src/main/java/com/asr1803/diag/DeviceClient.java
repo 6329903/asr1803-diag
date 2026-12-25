@@ -64,6 +64,10 @@ public class DeviceClient implements DeviceSource {
     // The vendor digest always covers this URI, even for /login.cgi and
     // /xml_action.cgi. Do not "fix" it to the real request path.
     static final String DIGEST_URI = "/cgi/xml_action.cgi";
+    // Some "ASR 管理后台" firmware validates the login query response against
+    // this URI with nc=00000001 instead of the Authorization header. Used only
+    // as a one-shot fallback when the verified login shape is rejected.
+    static final String PROTECTED_DIGEST_URI = "/cgi/protected.cgi";
 
     private static final String CHALLENGE_HEADER = "WWW-Authenticate";
     private static final Set<String> SESSION_INVALID_STATUSES =
@@ -280,14 +284,16 @@ public class DeviceClient implements DeviceSource {
     /** Run both fingerprint checks; network failures raise {@link DeviceException}. */
     private boolean probe() throws DeviceException {
         HttpResult login = httpGet(LOGIN_PATH, null);
-        if (login.status != 401 && login.status != 403) {
-            return false;
-        }
         if (parseChallenge(login.wwwAuthenticate) == null) {
             return false;
         }
+        // 401/403 is the verified shape; some firmware returns 200 together
+        // with the Digest challenge header. A plain 200 page has no challenge.
+        if (login.status != 401 && login.status != 403 && login.status != 200) {
+            return false;
+        }
         HttpResult status = httpGet(STATUS_PATH, null);
-        return status.status == 401 || status.status == 403;
+        return isUnauthRejection(status.status, status.wwwAuthenticate, status.body);
     }
 
     private Challenge fetchChallenge() throws DeviceException {
@@ -296,25 +302,73 @@ public class DeviceClient implements DeviceSource {
             throw redirectError(response.status);
         }
         Challenge parsed = parseChallenge(response.wwwAuthenticate);
-        if ((response.status != 401 && response.status != 403) || parsed == null) {
+        boolean accepted = response.status == 401 || response.status == 403
+                || response.status == 200;
+        if (!accepted || parsed == null) {
             throw new NotADeviceException("设备未返回 Digest 挑战");
         }
         return parsed;
     }
 
     private void login(Challenge current) throws DeviceException {
-        Auth auth = nextAuth("GET", current);
-        String query = digestQuery(auth, current);
-        HttpResult response = httpGet(LOGIN_PATH + "?" + query, auth.header);
+        HttpResult response = loginAttempt(current, false);
         if (isRedirect(response.status)) {
             throw redirectError(response.status);
         }
-        if (response.status == 401 || response.status == 403) {
-            throw new DeviceException("设备登录被拒绝");
+        if (loginRejected(response)) {
+            // One-shot fallback for "ASR 管理后台" firmware that checks the
+            // login query response against GET:/cgi/protected.cgi (nc=1)
+            // while still using /cgi/xml_action.cgi for the Authorization
+            // header and all later requests.
+            response = loginAttempt(current, true);
+            if (isRedirect(response.status)) {
+                throw redirectError(response.status);
+            }
+        }
+        if (loginRejected(response)) {
+            throw new DeviceException("设备登录被拒绝：账号或密码错误");
         }
         if (response.status < 200 || response.status >= 300) {
             throw new DeviceException("设备登录失败：HTTP " + response.status);
         }
+        Integer inner = loginInnerStatus(response.body);
+        if (inner != null && inner != 200) {
+            throw new DeviceException("设备登录被拒绝：账号或密码错误");
+        }
+    }
+
+    private HttpResult loginAttempt(Challenge current, boolean protectedQuery)
+            throws DeviceException {
+        Auth auth = nextAuth("GET", current);
+        String query;
+        if (protectedQuery) {
+            String queryCnonce = newCnonce();
+            String queryResponse = digest("GET", PROTECTED_DIGEST_URI, current,
+                    "00000001", queryCnonce);
+            query = digestQuery(current, queryResponse, queryCnonce);
+        } else {
+            query = digestQuery(current, auth.response, current.cnonce);
+        }
+        return httpGet(LOGIN_PATH + "?" + query, auth.header);
+    }
+
+    private static boolean loginRejected(HttpResult response) {
+        if (response.status == 401 || response.status == 403 || response.status == 500) {
+            return true;
+        }
+        if (response.status >= 200 && response.status < 300) {
+            Integer inner = loginInnerStatus(response.body);
+            return inner != null && (inner == 401 || inner == 403 || inner == 500);
+        }
+        return false;
+    }
+
+    private static Integer loginInnerStatus(String body) {
+        if (body == null) {
+            return null;
+        }
+        Matcher matcher = STATUS_LINE_RE.matcher(body);
+        return matcher.find() ? Integer.valueOf(matcher.group(1)) : null;
     }
 
     private void dropChallenge() {
@@ -324,10 +378,7 @@ public class DeviceClient implements DeviceSource {
     private Auth nextAuth(String method, Challenge current) {
         current.nc++;
         String nc = String.format(Locale.ROOT, "%08x", current.nc);
-        String ha1 = md5(user + ":" + current.realm + ":" + password);
-        String ha2 = md5(method + ":" + DIGEST_URI);
-        String response = md5(ha1 + ":" + current.nonce + ":" + nc + ":"
-                + current.cnonce + ":" + current.qop + ":" + ha2);
+        String response = digest(method, DIGEST_URI, current, nc, current.cnonce);
         String header = "Digest username=\"" + user + "\", realm=\""
                 + current.realm + "\", nonce=\"" + current.nonce + "\", uri=\""
                 + DIGEST_URI + "\", response=\"" + response + "\", qop="
@@ -335,14 +386,22 @@ public class DeviceClient implements DeviceSource {
         return new Auth(header, response);
     }
 
-    private String digestQuery(Auth auth, Challenge current) {
+    private String digest(String method, String uri, Challenge current, String nc,
+                          String cnonce) {
+        String ha1 = md5(user + ":" + current.realm + ":" + password);
+        String ha2 = md5(method + ":" + uri);
+        return md5(ha1 + ":" + current.nonce + ":" + nc + ":"
+                + cnonce + ":" + current.qop + ":" + ha2);
+    }
+
+    private String digestQuery(Challenge current, String response, String cnonce) {
         return "Action=Digest"
                 + "&username=" + encode(user)
                 + "&realm=" + encode(current.realm)
                 + "&nonce=" + encode(current.nonce)
-                + "&response=" + encode(auth.response)
+                + "&response=" + encode(response)
                 + "&qop=" + encode(current.qop)
-                + "&cnonce=" + encode(current.cnonce)
+                + "&cnonce=" + encode(cnonce)
                 + "&temp=asr";
     }
 
@@ -432,7 +491,7 @@ public class DeviceClient implements DeviceSource {
 
     private PsmResponse psmExchange(Challenge current) throws DeviceException {
         Auth auth = nextAuth("POST", current);
-        String query = digestQuery(auth, current);
+        String query = digestQuery(current, auth.response, current.cnonce);
         String request = "POST " + PSM_PATH + "?" + query + " HTTP/1.1\r\n"
                 + "Host: " + authority + "\r\n"
                 + "Content-Type: application/x-www-form-urlencoded\r\n"
@@ -520,6 +579,26 @@ public class DeviceClient implements DeviceSource {
     }
 
     // -- session-invalid predicate -------------------------------------
+
+    /** Unauthenticated status1 rejection shapes (mirrors PC _is_unauth_rejection). */
+    private static boolean isUnauthRejection(int status, String wwwAuthenticate,
+                                             String body) {
+        if (status == 401 || status == 403) {
+            return true;
+        }
+        if (status != 200) {
+            return false;
+        }
+        String text = body == null ? "" : body;
+        if (wwwAuthenticate != null && !wwwAuthenticate.trim().isEmpty()
+                && text.trim().isEmpty()) {
+            return true;
+        }
+        Matcher loginStatus = LOGIN_STATUS_RE.matcher(text);
+        return loginStatus.find()
+                && SESSION_INVALID_STATUSES.contains(
+                        loginStatus.group(1).trim().toUpperCase(Locale.ROOT));
+    }
 
     private static boolean isSessionInvalid(int status, String wwwAuthenticate,
                                             String body) {
