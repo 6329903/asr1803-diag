@@ -1,0 +1,16 @@
+[project]
+name = "asr1803-diag"
+version = "0.1.8"
+description = "ASR 1803 portable WiFi diagnostic tool (read-only)"
+requires-python = ">=3.10"
+dependencies = ["requests==2.32.3", "defusedxml==0.7.1"]
+
+[project.optional-dependencies]
+pcc = ["pyserial==3.5"]
+
+[project.scripts]
+asr1803-diag = "asr1803_diag.__main__:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"

@@ -1,0 +1,42 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'com.asr1803.diag'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.asr1803.diag'
+        minSdk 24
+        targetSdk 35
+        versionCode 7
+        versionName '0.1.7'
+    }
+    buildTypes {
+        release { minifyEnabled false }
+    }
+    buildFeatures {
+        // MainActivity gates WebView debugging on BuildConfig.DEBUG; AGP 8
+        // disables BuildConfig generation by default.
+        buildConfig true
+    }
+    compileOptions {
+        encoding 'UTF-8'
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    sourceSets {
+        test { resources.srcDirs += [rootProject.file('../shared')] }
+        main { assets.srcDirs += ["$buildDir/generated/sharedAssets"] }
+    }
+}
+
+dependencies {
+    implementation 'com.google.code.gson:gson:2.11.0'
+    testImplementation 'junit:junit:4.13.2'
+}
+
+def copySharedRules = tasks.register('copySharedRules', Copy) {
+    from rootProject.file('../shared/rules.json')
+    into layout.buildDirectory.dir('generated/sharedAssets')
+}
+tasks.matching { it.name == 'preBuild' }.configureEach { dependsOn copySharedRules }

@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>ASR 1803 检测工具</title>
+  <link rel="icon" href="favicon.ico">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="aurora" aria-hidden="true"></div>
+
+  <div class="page">
+    <header class="topbar">
+      <div class="identity">
+        <span class="identity-mark" aria-hidden="true">A3</span>
+        <div>
+          <h1>ASR 1803 检测工具</h1>
+          <p>本地只读诊断 · 无账号 · 无遥测</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button id="themeBtn" class="btn btn-ghost" type="button" aria-pressed="false">深色</button>
+        <button id="settingsBtn" class="btn btn-ghost" type="button" aria-haspopup="dialog" aria-controls="settingsPanel">设置</button>
+      </div>
+    </header>
+
+    <main class="stack">
+      <section class="card" aria-labelledby="deviceTitle">
+        <div class="card-head">
+          <div>
+            <p class="eyebrow">设备概览</p>
+            <h2 id="deviceTitle">设备信息</h2>
+          </div>
+          <button id="refreshBtn" class="btn btn-primary" type="button">刷新设备</button>
+        </div>
+        <div id="deviceSummary" class="device-summary" aria-live="polite">
+          <p class="empty">尚未读取设备信息。请先连接设备，然后点击「刷新设备」。</p>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="selfcheckTitle">
+        <div class="card-head">
+          <div>
+            <p class="eyebrow">一键设备自检</p>
+            <h2 id="selfcheckTitle">检查设备状态</h2>
+          </div>
+          <button id="selfcheckBtn" class="btn btn-primary" type="button">开始自检</button>
+        </div>
+        <div id="selfcheckSummary" class="summary" aria-live="polite">
+          还没有自检结果。点击「开始自检」读取设备状态、身份信息和限速配置。
+        </div>
+        <ul id="selfcheckItems" class="check-list" aria-live="polite"></ul>
+      </section>
+
+      <section class="card" id="driverCard" aria-labelledby="driverTitle">
+        <div class="card-head">
+          <div>
+            <p class="eyebrow">USB 驱动</p>
+            <h2 id="driverTitle">驱动状态</h2>
+          </div>
+          <div class="card-actions">
+            <button id="driverRefreshBtn" class="btn btn-ghost" type="button">刷新状态</button>
+            <button id="driverInstallBtn" class="btn btn-primary" type="button">安装 / 修复驱动</button>
+          </div>
+        </div>
+        <p id="driverStatus" class="pcc-status" aria-live="polite">正在检测驱动状态…</p>
+        <div id="driverSummary" class="device-summary" aria-live="polite"></div>
+        <p class="driver-hint">自动安装会弹出 Windows 管理员确认（UAC），点“是”后使用随包驱动安装，只绑定本设备的接口。</p>
+        <details id="driverLogDetails" class="pcc-raw" hidden>
+          <summary>驱动安装日志</summary>
+          <pre id="driverLog"></pre>
+        </details>
+      </section>
+
+      <section class="card" id="pccCard" aria-labelledby="pccTitle">
+        <div class="card-head">
+          <div>
+            <p class="eyebrow">PCC / QCI</p>
+            <h2 id="pccTitle">串口质量检测</h2>
+          </div>
+          <button id="pccRefreshBtn" class="btn btn-primary" type="button">立即读取</button>
+        </div>
+        <p id="pccStatus" class="pcc-status" aria-live="polite">正在读取 PCC / QCI 状态…</p>
+        <div id="pccSummary" class="device-summary" aria-live="polite"></div>
+        <details id="pccRawDetails" class="pcc-raw" hidden>
+          <summary>原始 AT 返回</summary>
+          <pre id="pccRaw"></pre>
+        </details>
+      </section>
+
+      <section class="card" id="updateCard" aria-labelledby="updateTitle">
+        <div class="card-head">
+          <div>
+            <p class="eyebrow">软件更新</p>
+            <h2 id="updateTitle">检查更新</h2>
+          </div>
+          <div class="card-actions">
+            <button id="updateCheckBtn" class="btn btn-primary" type="button">检查更新</button>
+          </div>
+        </div>
+        <p id="updateStatus" class="pcc-status" aria-live="polite">当前版本 <span id="updateCurrent">—</span>；点击「检查更新」从 GitHub Releases 获取最新版本。</p>
+        <div id="updateSummary" class="device-summary" aria-live="polite"></div>
+        <div id="updateActions" class="card-actions update-actions" hidden>
+          <button id="updateDownloadBtn" class="btn btn-primary" type="button" hidden>下载并更新</button>
+          <button id="updateOpenBtn" class="btn btn-ghost" type="button" hidden>打开发布页</button>
+        </div>
+        <ul id="updateAssets" class="update-assets" hidden></ul>
+        <details id="updateNotesDetails" class="pcc-raw" hidden>
+          <summary>更新说明</summary>
+          <pre id="updateNotes"></pre>
+        </details>
+        <p class="driver-hint">只在你点击按钮时访问 GitHub Releases，不在后台自动检查，也不会上传任何数据。</p>
+      </section>
+    </main>
+  </div>
+
+  <div id="drawerBackdrop" class="backdrop" hidden></div>
+  <aside id="settingsPanel" class="drawer" role="dialog" aria-modal="true" aria-labelledby="settingsTitle" aria-hidden="true" hidden>
+    <div class="drawer-head">
+      <div>
+        <p class="eyebrow">设置</p>
+        <h2 id="settingsTitle">连接与探测</h2>
+      </div>
+      <button id="settingsClose" class="btn btn-ghost btn-icon" type="button" aria-label="关闭设置">关闭</button>
+    </div>
+    <form id="settingsForm" class="settings-form" novalidate>
+      <label class="field">
+        <span class="field-label">设备地址</span>
+        <input id="settingsDeviceBase" class="input" type="text" inputmode="url" autocomplete="off" spellcheck="false">
+        <span class="field-hint">需要以 http 协议开头；仅允许私有地址或本机回环地址。</span>
+      </label>
+      <label class="field">
+        <span class="field-label">COM 口</span>
+        <input id="settingsComPort" class="input" type="text" autocomplete="off" spellcheck="false" placeholder="留空时自动识别">
+        <span class="field-hint">PCC 串口，留空时自动查找 AT 口。</span>
+      </label>
+      <label class="field field-switch">
+        <span>
+          <span class="field-label">联网连通性探测</span>
+          <span class="field-hint">开启后从设备网络探测下方目标（第三方地址），失败只提示，不影响其他项目。</span>
+        </span>
+        <input id="settingsConnectivity" class="switch" type="checkbox">
+      </label>
+      <label class="field">
+        <span class="field-label">连通性探测目标</span>
+        <input id="settingsConnectivityTarget" class="input" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="223.5.5.5:443">
+        <span class="field-hint">格式为 host:port；仅在开启连通性探测时使用。</span>
+      </label>
+      <p id="settingsError" class="form-error" role="alert" hidden></p>
+      <div class="drawer-actions">
+        <button id="settingsSave" class="btn btn-primary" type="submit">保存设置</button>
+        <button id="settingsCancel" class="btn btn-ghost" type="button">取消</button>
+      </div>
+    </form>
+  </aside>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

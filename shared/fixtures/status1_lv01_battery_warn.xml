@@ -1,0 +1,13 @@
+<status1>
+  <sysinfo><device_name>ASR1803</device_name></sysinfo>
+  <wan>
+    <IMEI>860000000000001</IMEI>
+    <SN>SNTEST0001</SN>
+    <ICCID>89860000000000000001</ICCID>
+    <ISP_name>中国移动</ISP_name>
+    <rsrp>-67</rsrp>
+    <Battery_voltage>20</Battery_voltage>
+    <version_flag>1</version_flag>
+    <sys_mode>LTE</sys_mode>
+  </wan>
+</status1>

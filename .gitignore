@@ -1,0 +1,22 @@
+.venv/
+__pycache__/
+.pytest_cache/
+dist/
+build/
+.gradle/
+.idea/
+local.properties
+*.apk
+*.exe
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+config.json
+*.log
+.superpowers/
+
+# 本地驱动安装负载（来自厂商驱动包，仅用于打包，不进入仓库）
+pc/resources/驱动/

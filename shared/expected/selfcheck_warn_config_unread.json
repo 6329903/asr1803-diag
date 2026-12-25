@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "status": "warn",
+  "summary": "有项目需要关注，请按提示处理；配置未读取到，不代表设备异常",
+  "items": [
+    {"id": "status_read", "label": "设备状态", "status": "pass", "value": "已读取"},
+    {"id": "config_read", "label": "设备配置", "status": "unknown", "value": "未读取到"},
+    {"id": "device", "label": "IMEI", "status": "pass", "value": "860000000000001"},
+    {"id": "sn", "label": "SN", "status": "pass", "value": "SNTEST0001"},
+    {"id": "iccid", "label": "ICCID", "status": "pass", "value": "89860000000000000001"},
+    {"id": "signal", "label": "信号质量", "status": "pass", "value": "-67 dBm（优）"},
+    {"id": "battery", "label": "设备电量", "status": "warn", "value": "20%"},
+    {"id": "limit", "label": "限速字段", "status": "unknown", "value": "未读取到"},
+    {"id": "interval", "label": "上报间隔", "status": "unknown", "value": "未读取到"},
+    {"id": "sim", "label": "当前 SIM 卡", "status": "pass", "value": "SIM 卡 1"}
+  ]
+}

@@ -1,0 +1,35 @@
+<RGW>
+  <sysinfo>
+    <version_num>ASR1803_RGW_V1.1</version_num>
+    <hardware_version>HW_RGW_01</hardware_version>
+  </sysinfo>
+  <wan>
+    <network_name>China Mobile</network_name>
+    <cellular>
+      <rssi>65</rssi>
+    </cellular>
+    <Battery_charging>41</Battery_charging>
+    <Battery_connect>1</Battery_connect>
+    <Battery_charge>1</Battery_charge>
+    <Battery_voltage>82</Battery_voltage>
+    <IMEI device="0">860000000000001</IMEI>
+    <SN>SNTEST0001</SN>
+    <ICCID>89860000000000000001</ICCID>
+    <version_flag>1</version_flag>
+  </wan>
+  <lan>
+    <run_days>2</run_days>
+    <run_hours>3</run_hours>
+    <run_minutes>4</run_minutes>
+    <run_seconds>5</run_seconds>
+  </lan>
+  <device_management>
+    <nr_connected_dev>2</nr_connected_dev>
+  </device_management>
+  <statistics>
+    <WanStatistics>
+      <rx_byte_all>1073741824</rx_byte_all>
+      <tx_byte_all>536870912</tx_byte_all>
+    </WanStatistics>
+  </statistics>
+</RGW>
