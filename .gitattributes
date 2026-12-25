@@ -1,0 +1,6 @@
+# 行尾敏感的驱动安装资源：pc/asr1803_diag/driver.py 与 install_driver.ps1
+# 内置的 SHA-256 清单按 Windows CRLF 原始字节计算，且厂商 INF 需保持原始字节
+# 以匹配 WHQL 目录签名。固定以 CRLF 检出，避免 Linux/macOS CI 检出成 LF 后
+# 哈希校验失败。
+pc/resources/install_driver.ps1 text eol=crlf
+pc/resources/驱动/YUGE_driver/*.inf text eol=crlf
