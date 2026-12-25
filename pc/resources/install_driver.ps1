@@ -8,7 +8,7 @@
        VID_1286/257A 的 AT 接口做定向强制绑定
     2. 等串口出现；没出现就找出"该是 AT 口但没绑上"的接口，强制绑定
     3. 绑定后对比串口集合验证，成功即止
-    4. 直接绑定失败时，自动"移除设备节点 → 重扫 → 重绑"一次
+    4. 直接绑定失败时，仅定向重启该接口一次再重绑（不做全量设备扫描）
     5. 仍不成功则给出手动步骤
 
   用法：
@@ -401,7 +401,9 @@ using System.Text;
 public static class AtForceBinder
 {
     const uint SPDIT_CLASSDRIVER = 1;
-    const uint DI_FLAGSEX_ALLOWEXCLUDEDDRVS = 0x00008000;
+    // setupapi.h: DI_FLAGSEX_ALLOWEXCLUDEDDRVS = 0x00000800.
+    // 0x00008000 is DI_FLAGSEX_NO_DRVREG_MODIFY, not this flag.
+    const uint DI_FLAGSEX_ALLOWEXCLUDEDDRVS = 0x00000800;
     const uint DI_QUIETINSTALL = 0x00800000;
     const int DEVINFO_SIZE = 32;
     const int INSTALLPARAMS_SIZE = 584;
@@ -577,21 +579,24 @@ function Test-DriverCatalogTrust {
 }
 
 # ============================================================ 提权
+# -ExpectedScriptSha256：调用方（PC 客户端）传入构建期固化哈希，在脚本真正
+# 执行前核对当前脚本文件。必须放在提权判断之外：PC 客户端经 UAC 启动的管理员
+# 进程带 -Elevated 且已是管理员，旧位置的条件会让这项校验永远不执行。
+# 以内存脚本块自我提权时 $PSCommandPath 为空（外层已校验脚本/负载哈希），跳过。
+if ($ExpectedScriptSha256 -and $PSCommandPath) {
+    $actualScriptSha = ''
+    try { $actualScriptSha = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash.ToLowerInvariant() } catch { }
+    if ($actualScriptSha -ne $ExpectedScriptSha256.Replace(':', '').ToLowerInvariant()) {
+        W '  脚本哈希与构建清单不一致，拒绝运行（脚本可能已被替换）。' 'Red'
+        Result 'MANUAL'
+        exit 3
+    }
+}
+
 # Clear stale UI result before elevation. If UAC is declined, publish that result.
 Remove-Item -LiteralPath $script:ResultFile -Force -ErrorAction SilentlyContinue
 $needAdmin = (-not $Check) -or ($TestForce -ne '') -or $Remove
 if ($needAdmin -and -not (Is-Admin)) {
-    # 可选：调用方/打包器传入构建清单里的脚本哈希，拦截启动前已被替换的脚本。
-    if ($ExpectedScriptSha256 -and -not $Elevated) {
-        $actualScriptSha = ''
-        try { $actualScriptSha = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash.ToLowerInvariant() } catch { }
-        if ($actualScriptSha -ne $ExpectedScriptSha256.Replace(':', '').ToLowerInvariant()) {
-            W '  脚本哈希与构建清单不一致，拒绝提权运行（脚本可能已被替换）。' 'Red'
-            Result 'MANUAL'
-            exit 3
-        }
-    }
-
     W ''
     W '  需要管理员权限，正在请求提权（请在弹出的窗口点「是」）…' 'Yellow'
     $payloadPath = ''
@@ -924,12 +929,14 @@ foreach ($c in $cands) {
     $r2Ok = $false
     $r2Reboot = $false
     if (-not $okPort -and -not $rOk) {
-        # 直接绑定失败：移除设备节点 → 重扫 → 再绑一次
-        Note '直接绑定失败，尝试移除设备节点后重来…' 'Yellow'
-        $rm = & pnputil /remove-device $c.DeviceID 2>&1
-        $rmCode = $LASTEXITCODE
-        if ($rmCode -eq 0) {
-            & pnputil /scan-devices | Out-Null
+        # 直接绑定失败：只定向重启当前这个接口节点再重绑一次。
+        # 不做全量 pnputil /scan-devices：那会让 Windows 自动为在场的所有匹配
+        # 设备（包括第三方 VID_05C6 EDL/ADB）安装刚入库的驱动包。
+        Note '直接绑定失败，尝试定向重启该接口后重来…' 'Yellow'
+        $restartOut = & pnputil /restart-device $c.DeviceID 2>&1
+        $restartCode = $LASTEXITCODE
+        Log ('pnputil /restart-device ' + $c.DeviceID + ' 退出码 ' + $restartCode + '：' + (($restartOut | Out-String).Trim()))
+        if ($restartCode -eq 0 -or $restartCode -eq 3010) {
             Start-Sleep -Milliseconds 1500
             try { $r2 = [AtForceBinder]::Install($script:AtInf, $c.DeviceID) }
             catch { $r2 = 'EX ' + $_.Exception.Message }
@@ -939,7 +946,7 @@ foreach ($c in $cands) {
             if ($r2Reboot) { Note '绑定组件报告：需要重启电脑后才会生效。' 'Yellow' }
         }
         else {
-            Note ('移除设备节点失败（退出码 ' + $rmCode + '），继续下一个接口') 'DarkGray'
+            Note ('定向重启设备失败（退出码 ' + $restartCode + '），继续下一个接口') 'DarkGray'
         }
         for ($k = 0; $k -lt 6; $k++) {
             Start-Sleep -Milliseconds 1000

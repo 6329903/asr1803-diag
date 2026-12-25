@@ -16,7 +16,16 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "pc" / "resources" / "install_driver.ps1"
 
 FAKE_SCRIPT = b"# fake installer script\n"
-FAKE_PAYLOAD = {"qcser.inf": b"fake qcser inf", "qcwwan.inf": b"fake qcwwan inf"}
+FAKE_PAYLOAD = {
+    "qcser.inf": b"[Version]\nCatalogFile.ntamd64 = qcser_x64.cat\n",
+    "qcwwan.inf": b"[Version]\nCatalogFile.ntamd64 = qcwan_x64.cat\n",
+}
+EXTRA_PAYLOAD = {
+    "qcser_x64.cat": b"fake catalog",
+    "qcwan_x64.cat": b"fake wwan catalog",
+    "serial/amd64/qcusbser.sys": b"fake serial driver",
+    "ndis/6.2/amd64/qcusbwwan.sys": b"fake wwan driver",
+}
 
 
 class FakeClock:
@@ -55,6 +64,50 @@ class ScriptPinTest(unittest.TestCase):
         text = SCRIPT.read_text(encoding="utf-8-sig")
         self.assertIn("ASR 1803 检测工具", text)
         self.assertNotIn(".bat", text)
+
+
+class ScriptHardeningTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.text = SCRIPT.read_text(encoding="utf-8-sig")
+        cls.lines = cls.text.splitlines()
+
+    @staticmethod
+    def _code_only(lines):
+        out = []
+        in_block = False
+        for line in lines:
+            stripped = line.strip()
+            if in_block:
+                if "#>" in stripped:
+                    in_block = False
+                continue
+            if stripped.startswith("<#"):
+                if "#>" not in stripped:
+                    in_block = True
+                continue
+            if stripped.startswith("#"):
+                continue
+            out.append(line)
+        return "\n".join(out)
+
+    def test_allow_excluded_drivers_flag_has_sdk_value(self):
+        # setupapi.h: DI_FLAGSEX_ALLOWEXCLUDEDDRVS = 0x00000800;
+        # 0x00008000 is DI_FLAGSEX_NO_DRVREG_MODIFY.
+        self.assertIn("DI_FLAGSEX_ALLOWEXCLUDEDDRVS = 0x00000800", self.text)
+        self.assertNotIn("DI_FLAGSEX_ALLOWEXCLUDEDDRVS = 0x00008000", self.text)
+
+    def test_script_code_never_runs_full_scan_devices(self):
+        code = self._code_only(self.lines)
+        self.assertNotIn("/scan-devices", code)
+
+    def test_hash_check_runs_before_elevation_gate(self):
+        verify = self.text.index("if ($ExpectedScriptSha256 -and $PSCommandPath)")
+        gate = self.text.index("$needAdmin = (-not $Check)")
+        self.assertLess(verify, gate)
+        tail = self.text[verify:gate]
+        # The elevated -File run must still verify: no -not $Elevated bypass.
+        self.assertNotIn("-not $Elevated", tail)
 
 
 class ResultParsingTest(unittest.TestCase):
@@ -124,6 +177,10 @@ class _DriverFixture(unittest.TestCase):
         (self.resources / "install_driver.ps1").write_bytes(FAKE_SCRIPT)
         for name, data in FAKE_PAYLOAD.items():
             (self.resources / "驱动" / "YUGE_driver" / name).write_bytes(data)
+        for rel, data in EXTRA_PAYLOAD.items():
+            path = self.resources / "驱动" / "YUGE_driver" / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
         self.script_sha = hashlib.sha256(FAKE_SCRIPT).hexdigest()
         self.manifest = {
             name: hashlib.sha256(data).hexdigest()
@@ -215,6 +272,37 @@ class DriverStatusTest(_DriverFixture):
     def test_can_install_false_when_payload_missing(self):
         manager = self.make_manager()
         (self.resources / "驱动" / "YUGE_driver" / "qcwwan.inf").unlink()
+        status = manager.status()
+        self.assertFalse(status["can_install"])
+        self.assertIn("自动安装不可用", status["message"])
+        with self.assertRaises(DriverError) as ctx:
+            manager.install()
+        self.assertEqual(ctx.exception.kind, "missing_driver")
+        self.assertEqual(self.elevate_calls, [])
+
+    def test_can_install_false_when_catalog_missing(self):
+        manager = self.make_manager()
+        (self.resources / "驱动" / "YUGE_driver" / "qcser_x64.cat").unlink()
+        status = manager.status()
+        self.assertFalse(status["can_install"])
+        self.assertIn("自动安装不可用", status["message"])
+        with self.assertRaises(DriverError) as ctx:
+            manager.install()
+        self.assertEqual(ctx.exception.kind, "missing_driver")
+        self.assertEqual(self.elevate_calls, [])
+
+    def test_can_install_false_when_second_catalog_missing(self):
+        manager = self.make_manager()
+        (self.resources / "驱动" / "YUGE_driver" / "qcwan_x64.cat").unlink()
+        self.assertFalse(manager.status()["can_install"])
+        with self.assertRaises(DriverError) as ctx:
+            manager.install()
+        self.assertEqual(ctx.exception.kind, "missing_driver")
+        self.assertEqual(self.elevate_calls, [])
+
+    def test_can_install_false_when_driver_binary_missing(self):
+        manager = self.make_manager()
+        (self.resources / "驱动" / "YUGE_driver" / "serial" / "amd64" / "qcusbser.sys").unlink()
         self.assertFalse(manager.status()["can_install"])
         with self.assertRaises(DriverError) as ctx:
             manager.install()
@@ -295,6 +383,14 @@ class DriverInstallTest(_DriverFixture):
         self.assertEqual(status["result"], "ELEVATION_DENIED")
         self.assertIn("取消", status["message"] + status["result_message"])
 
+    def test_install_retry_immediately_after_elevation_denied(self):
+        manager = self.make_manager()
+        self.elevate_error = PermissionError("已取消管理员授权")
+        self.assertEqual(manager.install()["status"], "elevation_denied")
+        self.elevate_error = None
+        self.assertTrue(manager.install()["ok"])
+        self.assertEqual(len(self.elevate_calls), 2)
+
     def test_install_launch_failure(self):
         manager = self.make_manager()
         self.elevate_error = RuntimeError("boom")
@@ -327,11 +423,33 @@ class DriverInstallTest(_DriverFixture):
     def test_install_timeout(self):
         manager = self.make_manager()
         manager.install()
+        result_path = Path(
+            self.elevate_calls[-1][1][
+                self.elevate_calls[-1][1].index("-ResultFile") + 1
+            ]
+        )
         self.clock.advance(driver.INSTALL_TIMEOUT_SECONDS + 1)
         status = manager.status()
         self.assertFalse(status["installing"])
         self.assertEqual(status["result"], "TIMEOUT")
         self.assertIn("超时", status["result_message"])
+        self.assertFalse(result_path.exists())
+
+    def test_install_result_file_removed_after_read(self):
+        manager = self.make_manager()
+        manager.install()
+        result_path = self.write_install_result("OK")
+        status = manager.status()
+        self.assertEqual(status["result"], "OK")
+        self.assertFalse(result_path.exists())
+
+    def test_new_install_cleans_stale_result_files(self):
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        stale = self.state_dir / "driver_result-deadbeef.txt"
+        stale.write_text("RESULT=OK\r\n", encoding="utf-8")
+        manager = self.make_manager()
+        manager.install()
+        self.assertFalse(stale.exists())
 
     def test_install_unsupported_platform(self):
         manager = self.make_manager(platform="linux")

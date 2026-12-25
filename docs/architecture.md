@@ -88,8 +88,8 @@
 ### 驱动检测与安装（`driver.py`）
 
 - 只读状态检测：优先用 pyserial 枚举匹配 YUGA/Quectel 的串口（无 pyserial 时回退 Windows `SERIALCOMM`），再按端口类注册表与驱动服务判断驱动是否已注册；对外给出 `ready / installed / missing / unsupported`。
-- 安装：`POST /api/driver/install` 必须带 `confirm: true`；先校验 `install_driver.ps1` 的构建期 SHA-256 与固定 INF 清单哈希，再用 `ShellExecuteW(..., "runas")` 启动管理员 PowerShell 运行脚本。结果写入结果文件并展示，同一时刻只允许一个安装任务，带冷却时间；取消 UAC 记为 `ELEVATION_DENIED`。
-- 安装脚本只把固定清单中的 WHQL 驱动加入驱动库，并只对 `VID_1286/257A` 的 AT 接口做定向绑定；不扫描或绑定第三方设备。
+- 安装：`POST /api/driver/install` 必须带 `confirm: true`；先校验 `install_driver.ps1` 的构建期 SHA-256、固定 INF 清单哈希以及必需驱动文件（顶层 `.cat`、x64 的 `.sys`）是否存在，再用 `ShellExecuteW(..., "runas")` 启动管理员 PowerShell 运行脚本；管理员进程会再次核对脚本 SHA-256。结果写入结果文件并展示，同一时刻只允许一个安装任务，带冷却时间；取消 UAC 记为 `ELEVATION_DENIED`。
+- 安装脚本只把固定清单中的 WHQL 驱动加入驱动库，并只对 `VID_1286/257A` 的 AT 接口做定向绑定；不做全量设备扫描，也不绑定第三方设备（绑定失败时仅定向重启当前接口重试一次）。
 - 驱动负载（`pc/resources/驱动`）被 `.gitignore` 忽略、不进入源码仓库；缺失时状态接口仍可用，但 `can_install` 为 `false`。
 
 ### 更新检查与一键自更新（`update.py` / `UpdateChecker.java`）

@@ -17,6 +17,7 @@ script's bytes are verified against the build-time SHA-256 before elevation.
 from __future__ import annotations
 
 import ctypes
+import hashlib
 import os
 import re
 import secrets
@@ -32,7 +33,7 @@ from .pcc import is_device_at_port
 # Build-time pin for ``pc/resources/install_driver.ps1``. Update this constant
 # whenever the script changes; ``tests/test_driver.py`` checks they match.
 INSTALL_DRIVER_PS1_SHA256 = (
-    "8808ffd9d73e614c6b4ed52de8254d8c4dce3bb36cdf2bbe272525c119b87bdb"
+    "1e33026445fc6ec564bd9d578e8935e6d3d26410a9d22b64eb98f3384720eb79"
 )
 
 # Fixed INF manifest installed by the script (hashes match install_driver.ps1).
@@ -40,6 +41,21 @@ INF_MANIFEST = {
     "qcser.inf": "fc956268174dcc50a60e7daa91d7a0885210b30bc7e81387cc48dc889c14c4eb",
     "qcwwan.inf": "7d79a55dd4821f1be620f4704d602dc6d1bae269bb924f1047b923704d171b1a",
 }
+# Files the pinned INFs copy on x64 Windows (the tool only ships x64). The
+# vendor payload is gitignored, so these are checked for presence before UAC
+# instead of failing after elevation; the signed .cat files cover integrity.
+REQUIRED_PAYLOAD_FILES = (
+    "serial/amd64/qcusbser.sys",
+    "ndis/6.2/amd64/qcusbwwan.sys",
+)
+# CatalogFile entries in the pinned INFs name the catalog that carries each
+# INF's signature; both must exist at the payload root for setup to accept them.
+_CATALOG_AMD64_RE = re.compile(
+    r"^\s*CatalogFile\.ntamd64\s*=\s*(\S+)", re.IGNORECASE | re.MULTILINE
+)
+_CATALOG_GENERIC_RE = re.compile(
+    r"^\s*CatalogFile\s*=\s*(\S+)", re.IGNORECASE | re.MULTILINE
+)
 DRIVER_SUBDIR = ("驱动", "YUGE_driver")
 
 PORT_HINTS = ("YUGA", "QUECTEL", "QCUSB", "4E3C", "4E31", "4E33")
@@ -109,8 +125,6 @@ def default_state_dir() -> Path:
 
 
 def _sha256_file(path: Path) -> str:
-    import hashlib
-
     digest = hashlib.sha256()
     with open(path, "rb") as handle:
         for chunk in iter(lambda: handle.read(65536), b""):
@@ -333,20 +347,35 @@ class DriverManager:
         return actual
 
     def _check_payload(self) -> None:
-        missing = False
+        missing: list[str] = []
+        catalogs: list[str] = []
         for name, expected in INF_MANIFEST.items():
             path = self.payload_dir / name
             try:
-                digest = _sha256_file(path)
+                raw = path.read_bytes()
             except OSError:
-                missing = True
+                missing.append(name)
                 continue
-            if digest != expected:
+            if hashlib.sha256(raw).hexdigest() != expected:
                 raise DriverError(
                     "驱动文件校验失败：%s" % name,
                     kind="driver_hash",
                     status_code=400,
                 )
+            text = raw.decode("utf-8", errors="replace")
+            match = _CATALOG_AMD64_RE.search(text) or _CATALOG_GENERIC_RE.search(text)
+            if match and match.group(1) not in catalogs:
+                catalogs.append(match.group(1).strip('"'))
+        for rel in REQUIRED_PAYLOAD_FILES:
+            if not (self.payload_dir / rel).is_file():
+                missing.append(rel)
+        for catalog in catalogs:
+            if not (self.payload_dir / catalog).is_file():
+                missing.append(catalog)
+        # install_driver.ps1 refuses to install without a top-level catalogue
+        # (.cat) for Authenticode validation; catch that before UAC too.
+        if not self.payload_dir.is_dir() or not any(self.payload_dir.glob("*.cat")):
+            missing.append("*.cat")
         if missing:
             raise DriverError(
                 "驱动包不完整或缺失，无法安装驱动",
@@ -354,15 +383,19 @@ class DriverManager:
                 status_code=400,
             )
 
-    def can_install(self) -> bool:
+    def _install_block_reason(self) -> str:
+        """Return why automatic installation is unavailable, or ``""``."""
         if self._platform != "win32":
-            return False
+            return "仅 Windows 支持自动安装驱动"
         try:
             self._verify_script()
             self._check_payload()
-        except DriverError:
-            return False
-        return True
+        except DriverError as exc:
+            return str(exc)
+        return ""
+
+    def can_install(self) -> bool:
+        return self._install_block_reason() == ""
 
     # -- status ---------------------------------------------------------
     def status(self) -> dict:
@@ -398,6 +431,15 @@ class DriverManager:
         else:
             state = "missing"
             message = "未检测到设备驱动，点击「安装 / 修复驱动」自动安装"
+        block_reason = (
+            self._install_block_reason() if self._platform == "win32" else ""
+        )
+        can_install = self._platform == "win32" and not block_reason
+        if block_reason and state in ("missing", "installed"):
+            if state == "missing":
+                message = "未检测到设备驱动；自动安装不可用（" + block_reason + "）"
+            else:
+                message += "；自动安装不可用（" + block_reason + "）"
         if installing:
             message = "正在安装驱动，请在弹出的 Windows 管理员确认窗口中选择“是”…"
 
@@ -410,7 +452,7 @@ class DriverManager:
             "port_desc": port_desc,
             "driver_desc": driver_desc,
             "installing": installing,
-            "can_install": self.can_install(),
+            "can_install": can_install,
             "result": result,
             "result_message": _RESULT_MESSAGES.get(result, ""),
             "message": message,
@@ -442,6 +484,7 @@ class DriverManager:
             self._check_payload()
             try:
                 self._state_dir.mkdir(parents=True, exist_ok=True)
+                self._cleanup_stale_result_files()
                 result_path = (
                     self._state_dir / ("driver_result-%s.txt" % secrets.token_hex(8))
                 )
@@ -475,9 +518,12 @@ class DriverManager:
         try:
             self._elevate("powershell.exe", args)
         except PermissionError:
+            # Cancelling UAC must not arm the cooldown: the user should be
+            # able to confirm the prompt again immediately.
             with self._lock:
                 self._installing = False
                 self._installing_until = 0.0
+                self._last_install = 0.0
                 self._last_code = "ELEVATION_DENIED"
                 self._result_path = None
                 self._persist_text_locked("RESULT=ELEVATION_DENIED\r\n")
@@ -516,10 +562,11 @@ class DriverManager:
     def _refresh_locked(self, now: float) -> None:
         if not self._installing:
             return
-        code = _read_result_file(self._result_path)
+        result_path = self._result_path
+        code = _read_result_file(result_path)
         if code:
             try:
-                text = Path(self._result_path).read_bytes().decode(
+                text = Path(result_path).read_bytes().decode(
                     "utf-8-sig", errors="replace"
                 )
             except OSError:
@@ -528,12 +575,31 @@ class DriverManager:
             self._last_code = code
             self._result_path = None
             self._persist_text_locked(text)
+            self._discard_result_file(result_path)
             return
         if now >= self._installing_until:
             self._installing = False
             self._last_code = "TIMEOUT"
             self._result_path = None
             self._persist_text_locked("RESULT=TIMEOUT\r\n")
+            self._discard_result_file(result_path)
+
+    @staticmethod
+    def _discard_result_file(path: Path | None) -> None:
+        if path is None:
+            return
+        try:
+            path.unlink()
+        except OSError:
+            pass
+
+    def _cleanup_stale_result_files(self) -> None:
+        """Remove per-run result files left by earlier installs/timeouts."""
+        try:
+            for stale in self._state_dir.glob("driver_result-*.txt"):
+                self._discard_result_file(stale)
+        except OSError:
+            pass
 
     def _current_result_locked(self) -> str:
         if self._installing:
