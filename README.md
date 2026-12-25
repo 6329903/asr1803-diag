@@ -10,7 +10,7 @@ ASR 1803 检测工具（ASR1803 Diagnostic Tool）用于对 ASR 1803 平台随�
 
 发布包发布在 [GitHub Releases](https://github.com/6329903/asr1803-diag/releases)。电脑版与手机版**分开发布、独立更新**，互不影响：
 
-- **电脑版（Windows 10/11 x64）**：找 `pc-v…` 标签的最新版本（当前 `pc-v0.1.8`），下载 **`asr1803-diag.exe`**。免安装单文件程序，双击即可运行；首次运行如出现 Windows SmartScreen 提示（未做代码签名），选择「更多信息 → 仍要运行」。
+- **电脑版（Windows 10/11 x64）**：找 `pc-v…` 标签的最新版本（当前 `pc-v0.1.9`），下载 **`asr1803-diag.exe`**。免安装单文件程序，双击即可运行；首次运行如出现 Windows SmartScreen 提示（未做代码签名），选择「更多信息 → 仍要运行」。
 - **手机版（Android 7.0+）**：找 `android-v…` 标签的最新版本（当前 `android-v0.1.7`），下载 **`asr1803-diag.apk`**，传到手机点开安装（首次需在系统设置中允许「安装未知应用」）。本 APK 使用 Android 调试签名，可直接侧载安装；仓库不包含发布签名密钥。
 - 安装后可在软件里点「检查更新」：电脑版只检查 `pc-v…` 版本，手机版只检查 `android-v…` 版本；检测到新版本会自动下载、校验 SHA-256 并更新。
 - 各版本更新内容见 [CHANGELOG.md](CHANGELOG.md)；每个 Release 附件都带 GitHub 自动生成的 SHA-256 摘要（`sha256:…`）。
@@ -101,9 +101,9 @@ pyinstaller pc/packaging/asr1803_diag.spec --noconfirm
 
 更新源默认为本仓库 `6329903/asr1803-diag`（`pc/asr1803_diag/update.py` 的 `GITHUB_REPO` 与 `android/app/src/main/java/com/asr1803/diag/UpdateChecker.java` 的 `REPO`，换仓库时两处同步修改）。
 
-**电脑版与手机版分开更新、互不影响**：两端按标签前缀区分 Release——电脑版只看 `pc-vX.Y.Z`，手机版只看 `android-vX.Y.Z`（草稿和 pre-release 会被忽略）。手动「检查更新」读取 `GET https://api.github.com/repos/6329903/asr1803-diag/releases?per_page=100`（仅 `https://api.github.com`、不跟随重定向、忽略代理环境变量），从自己前缀的 Release 里取版本号最高的一项与当前版本比较：
+**电脑版与手机版分开更新、互不影响**：两端按标签前缀区分 Release——电脑版只看 `pc-vX.Y.Z`，手机版只看 `android-vX.Y.Z`（草稿和 pre-release 会被忽略）。手动「检查更新」读取 `GET https://api.github.com/repos/6329903/asr1803-diag/releases?per_page=100`（仅 `https://api.github.com`、不跟随重定向、忽略代理环境变量），从自己前缀的 Release 里取版本号最高的一项与当前版本比较。Windows 电脑版下载更新包时，如果系统「Internet 设置」里启用了系统代理（常见于 VPN/代理软件），会自动通过该系统代理访问 `github.com` 与下载主机（代理环境变量仍然忽略）；Android 端下载走系统默认网络。
 
-1. **只发电脑版**：创建 Release，标签如 `pc-v0.1.8`，上传附件 `asr1803-diag.exe`。手机端忽略它，不会提示更新。
+1. **只发电脑版**：创建 Release，标签如 `pc-v0.1.9`，上传附件 `asr1803-diag.exe`。手机端忽略它，不会提示更新。
 2. **只发手机版**：创建 Release，标签如 `android-v0.1.7`，上传附件 `asr1803-diag.apk`（文件名以 `.apk` 结尾即可）。电脑端忽略它，不会提示更新。
 3. 某一端还没有对应的 Release 时，该端点「检查更新」按「当前已是最新版本」提示；一键更新优先选 `asr1803-diag.exe` 和第一个 `.apk` 附件。
 4. 一键更新要求附件带有 SHA-256 摘要（GitHub API 的 `assets[].digest`，通过网页/API 上传附件会自动带 `sha256:...`）；缺失或校验不一致时阻止自动安装，只能打开发布页手动下载。
@@ -190,7 +190,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ## 版本
 
 - 采用语义化版本（`MAJOR.MINOR.PATCH`），每次改动递增末位。
-- 电脑版当前为 **0.1.8**（对应 Release 标签 `pc-v0.1.8`），Android 客户端当前为 **0.1.7**（versionCode 7，对应 `android-v0.1.7`）；两端版本号独立递增。
+- 电脑版当前为 **0.1.9**（对应 Release 标签 `pc-v0.1.9`），Android 客户端当前为 **0.1.7**（versionCode 7，对应 `android-v0.1.7`）；两端版本号独立递增。
 
 ## 许可证
 

@@ -96,7 +96,7 @@
 
 - 仅手动触发：PC 通过带令牌的 `GET /api/update/check`、`POST /api/update/download`、`GET /api/update/progress` 与 `POST /api/update/apply`（需 `confirm: true`）；Android 通过 `AsrBridge.checkUpdate` 与 `downloadAndInstallUpdate`。启动与后台都不请求网络。
 - 更新源默认为 `6329903/asr1803-diag`。检查请求固定为 `GET https://api.github.com/repos/<owner>/<repo>/releases?per_page=100`：HTTPS、固定主机 `api.github.com`、不跟随重定向、忽略代理环境变量；留空或占位值时直接返回「未配置更新源」。PC 只取 `pc-vX.Y.Z` 标签、Android 只取 `android-vX.Y.Z` 标签的稳定 Release（跳过草稿与 pre-release），各自取最高版本比较，因此两端可以独立发版、互不触发更新；某端还没有对应 Release 时按当前已是最新版本处理。版本比较是纯函数（支持 `v` 前缀、缺位补 0，非法版本返回失败）；超时、403 限流、404、5xx、非法 JSON 均友好降级。
-- 一键更新（PC）：下载 `.exe` 附件，只允许 `github.com` / `*.githubusercontent.com` 的 HTTPS 地址并手动跟随重定向，按 Release 附件的 `digest`（SHA-256）校验；后台线程下载，进度经 `/api/update/progress` 轮询；校验通过后把旧 exe 改名为 `*.old-<ts>`、写入新版并启动（清理 `_PYI_*` 环境变量），旧进程退出并在下次启动时清理旧文件；替换/启动失败回滚原版本。仅打包后的 Windows exe 支持自替换。
+- 一键更新（PC）：下载 `.exe` 附件，只允许 `github.com` / `*.githubusercontent.com` 的 HTTPS 地址并手动跟随重定向；Windows 上 `download_asset` 会读取系统「Internet 设置」里已启用的系统代理（`ProxyEnable`/`ProxyServer`）并显式传给请求，代理环境变量仍然忽略；按 Release 附件的 `digest`（SHA-256）校验；后台线程下载，进度经 `/api/update/progress` 轮询；校验通过后把旧 exe 改名为 `*.old-<ts>`、写入新版并启动（清理 `_PYI_*` 环境变量），旧进程退出并在下次启动时清理旧文件；替换/启动失败回滚原版本。仅打包后的 Windows exe 支持自替换。
 - 一键更新（Android）：下载 `.apk` 附件（同样只允许 GitHub 下载主机、手动跟随重定向、SHA-256 校验）到应用缓存，再通过 `PackageInstaller` 会话提交，由系统安装界面让用户确认；未授予「安装未知应用」时引导到系统设置。
 - 页面行为：点击「检查更新」后，没有检测到新版本（包括 404 尚未发布 Release）时提示「当前已是最新版本」；检测到可自动安装的新版本时直接进入下载 → 校验 → 安装/重启流程，缺少检验值或不是打包版时退回发布页手动下载。
 - 发布页/附件链接只接受 `https://github.com/...`。Android 端检查与下载走系统默认网络（临时解除设备 Wi-Fi 绑定后恢复），打开链接前再次校验主机并用系统浏览器 Intent 打开。

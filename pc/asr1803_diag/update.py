@@ -314,6 +314,87 @@ def _default_session() -> requests.Session:
     return session
 
 
+_INTERNET_SETTINGS_KEY = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings"
+
+
+def _read_windows_internet_settings() -> dict:
+    """Read the user's Windows Internet Settings proxy values (best effort)."""
+    if sys.platform != "win32":
+        return {}
+    try:
+        import winreg
+
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER, _INTERNET_SETTINGS_KEY
+        ) as key:
+            out: dict = {}
+            for name in ("ProxyEnable", "ProxyServer"):
+                try:
+                    value, _kind = winreg.QueryValueEx(key, name)
+                except OSError:
+                    continue
+                out[name] = value
+            return out
+    except Exception:
+        return {}
+
+
+def _normalize_proxy_url(value: str) -> str:
+    text = value.strip()
+    if not text:
+        return ""
+    if "://" not in text:
+        text = "http://" + text
+    try:
+        parts = urlsplit(text)
+        port = parts.port
+    except ValueError:
+        return ""
+    if parts.scheme.lower() not in ("http", "https") or not parts.hostname or not port:
+        return ""
+    return text
+
+
+def system_proxy(settings: object = None, *, platform: str | None = None) -> dict[str, str]:
+    """Return the Windows system proxy as a ``requests`` proxies mapping.
+
+    Asset downloads honour the user's Windows "Internet Settings" proxy when
+    it is enabled (tools like VPN/proxy clients usually configure it there).
+    Proxy *environment variables* stay ignored on purpose, consistent with
+    the API check. Returns ``{}`` on non-Windows systems or when no valid
+    system proxy is configured.
+    """
+    if settings is None:
+        plat = platform if platform is not None else sys.platform
+        if plat != "win32":
+            return {}
+        settings = _read_windows_internet_settings()
+    if not isinstance(settings, dict):
+        return {}
+    try:
+        enabled = int(settings.get("ProxyEnable") or 0)
+    except (TypeError, ValueError):
+        enabled = 0
+    raw = settings.get("ProxyServer")
+    if enabled != 1 or not isinstance(raw, str) or not raw.strip():
+        return {}
+    entries: dict[str, str] = {}
+    if "=" in raw:
+        for part in raw.split(";"):
+            name, sep, value = part.partition("=")
+            if sep:
+                entries[name.strip().lower()] = value.strip()
+    else:
+        entries["http"] = raw.strip()
+        entries["https"] = raw.strip()
+    proxies: dict[str, str] = {}
+    for scheme in ("http", "https"):
+        url = _normalize_proxy_url(entries.get(scheme) or entries.get("http") or "")
+        if url:
+            proxies[scheme] = url
+    return proxies
+
+
 def check_for_update(
     current_version: str | None = None,
     *,
@@ -421,7 +502,9 @@ def download_asset(
     """Download a release asset to ``dest_path`` and return its SHA-256 hex.
 
     Redirects are followed manually (``allow_redirects=False``) and only to
-    :data:`ALLOWED_DOWNLOAD_HOSTS`. Raises :class:`UpdateError` on failure.
+    :data:`ALLOWED_DOWNLOAD_HOSTS`. On Windows the user's system proxy
+    (Internet Settings) is used when enabled; proxy environment variables
+    are ignored. Raises :class:`UpdateError` on failure.
     """
     url = _allowed_download_url((asset or {}).get("url"))
     if not url:
@@ -431,16 +514,22 @@ def download_asset(
     total = int((asset or {}).get("size") or 0)
     own_session = session is None
     active = session if session is not None else _default_session()
+    proxies = system_proxy()
     digest = hashlib.sha256()
     downloaded = 0
     try:
         dest.parent.mkdir(parents=True, exist_ok=True)
         response = None
         for _hop in range(MAX_REDIRECTS + 1):
+            kwargs: dict[str, Any] = {
+                "stream": True,
+                "timeout": timeout,
+                "allow_redirects": False,
+            }
+            if proxies:
+                kwargs["proxies"] = proxies
             try:
-                response = active.get(
-                    url, stream=True, timeout=timeout, allow_redirects=False
-                )
+                response = active.get(url, **kwargs)
             except requests.Timeout as exc:
                 raise UpdateError("下载更新包超时，请稍后重试") from exc
             except requests.RequestException as exc:

@@ -426,6 +426,52 @@ class StreamSession:
         self.closed = True
 
 
+class SystemProxyTest(unittest.TestCase):
+    def test_disabled_or_missing_returns_empty(self):
+        self.assertEqual(update.system_proxy({}), {})
+        self.assertEqual(
+            update.system_proxy({"ProxyEnable": 0, "ProxyServer": "127.0.0.1:7890"}),
+            {},
+        )
+        self.assertEqual(update.system_proxy({"ProxyEnable": 1, "ProxyServer": ""}), {})
+        self.assertEqual(update.system_proxy(None, platform="linux"), {})
+        self.assertEqual(update.system_proxy(None, platform="darwin"), {})
+
+    def test_single_host_port_applies_to_http_and_https(self):
+        self.assertEqual(
+            update.system_proxy({"ProxyEnable": 1, "ProxyServer": "127.0.0.1:60328"}),
+            {"http": "http://127.0.0.1:60328", "https": "http://127.0.0.1:60328"},
+        )
+        self.assertEqual(
+            update.system_proxy(
+                {"ProxyEnable": 1, "ProxyServer": "http://127.0.0.1:7890"}
+            )["https"],
+            "http://127.0.0.1:7890",
+        )
+
+    def test_per_protocol_entries(self):
+        settings = {
+            "ProxyEnable": 1,
+            "ProxyServer": "http=127.0.0.1:8080;https=127.0.0.1:8443;socks=127.0.0.1:1080",
+        }
+        self.assertEqual(
+            update.system_proxy(settings),
+            {"http": "http://127.0.0.1:8080", "https": "http://127.0.0.1:8443"},
+        )
+
+    def test_invalid_values_are_ignored(self):
+        self.assertEqual(
+            update.system_proxy({"ProxyEnable": 1, "ProxyServer": "not a proxy"}), {}
+        )
+        self.assertEqual(
+            update.system_proxy({"ProxyEnable": 1, "ProxyServer": "socks=127.0.0.1:1080"}),
+            {},
+        )
+        self.assertEqual(
+            update.system_proxy({"ProxyEnable": "bad", "ProxyServer": "proxy.example:80"}), {}
+        )
+
+
 class DownloadAssetTest(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -466,6 +512,23 @@ class DownloadAssetTest(unittest.TestCase):
         self.assertEqual(seen[0], (100, len(EXE_BYTES)))
         self.assertEqual(seen[-1], (len(EXE_BYTES), len(EXE_BYTES)))
         self.assertEqual(list(self.dest.parent.glob("*.part")), [])
+
+    def test_download_uses_windows_system_proxy_when_configured(self):
+        session = StreamSession([StreamResponse(200, chunks=[EXE_BYTES])])
+        with mock.patch.object(
+            update, "system_proxy", return_value={"https": "http://127.0.0.1:60328"}
+        ):
+            digest = download_asset(self.asset, self.dest, session=session)
+        self.assertEqual(digest, EXE_SHA)
+        self.assertEqual(
+            session.calls[0][1].get("proxies"), {"https": "http://127.0.0.1:60328"}
+        )
+
+    def test_download_omits_proxies_when_no_system_proxy(self):
+        session = StreamSession([StreamResponse(200, chunks=[EXE_BYTES])])
+        with mock.patch.object(update, "system_proxy", return_value={}):
+            download_asset(self.asset, self.dest, session=session)
+        self.assertNotIn("proxies", session.calls[0][1])
 
     def test_download_rejects_untrusted_redirect(self):
         session = StreamSession(

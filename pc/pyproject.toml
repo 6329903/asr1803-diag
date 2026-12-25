@@ -1,6 +1,6 @@
 [project]
 name = "asr1803-diag"
-version = "0.1.8"
+version = "0.1.9"
 description = "ASR 1803 portable WiFi diagnostic tool (read-only)"
 requires-python = ">=3.10"
 dependencies = ["requests==2.32.3", "defusedxml==0.7.1"]
