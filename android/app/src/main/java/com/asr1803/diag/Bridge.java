@@ -243,7 +243,8 @@ public final class Bridge {
             try {
                 return gson.toJson(UpdateChecker.check(BuildConfig.VERSION_NAME));
             } finally {
-                DeviceNetwork.bind(manager, DeviceNetwork.findDeviceWifi(manager));
+                DeviceNetwork.bind(manager,
+                        DeviceNetwork.findDeviceWifi(manager, deviceAddress()));
             }
         });
     }
@@ -322,7 +323,8 @@ public final class Bridge {
                             false, false, false);
                 }
             } finally {
-                DeviceNetwork.bind(manager, DeviceNetwork.findDeviceWifi(manager));
+                DeviceNetwork.bind(manager,
+                        DeviceNetwork.findDeviceWifi(manager, deviceAddress()));
             }
             startInstaller(apk);
             Map<String, Object> result = new LinkedHashMap<>();
@@ -528,7 +530,7 @@ public final class Bridge {
      */
     private <T> T withDevice(DeviceTask<T> task) throws Exception {
         ConnectivityManager manager = activity.getSystemService(ConnectivityManager.class);
-        Network network = DeviceNetwork.findDeviceWifi(manager);
+        Network network = DeviceNetwork.findDeviceWifi(manager, deviceAddress());
         if (network == null) {
             DeviceNetwork.unbind(manager);
             throw new BridgeError(MSG_NOT_CONNECTED, false, true, false);
@@ -593,6 +595,12 @@ public final class Bridge {
 
     private String deviceAddress() {
         return prefs.getString(KEY_ADDRESS, DEFAULT_DEVICE_ADDRESS);
+    }
+
+    /** Configured device address, for the activity's resume-time network bind. */
+    static String configuredAddress(Context context) {
+        return context.getSharedPreferences(PREFS, Activity.MODE_PRIVATE)
+                .getString(KEY_ADDRESS, DEFAULT_DEVICE_ADDRESS);
     }
 
     private boolean connectivityEnabled() {

@@ -82,8 +82,10 @@ def probe_device_network(device_base: str, target: str, timeout_ms: int) -> dict
     source address Windows would use for that route; the TCP probe is then
     *bound* to that address so the OS cannot silently fall back to the default
     route and measure the PC's own internet connection instead of the device's
-    (design §7.2 item 11). Never raises: every failure becomes ``ok=False``
-    with a Chinese reason.
+    (design §7.2 item 11). The device may be directly attached or reached
+    through a router: in both cases the bound address is simply the local
+    address of the route to the configured device address. Never raises: every
+    failure becomes ``ok=False`` with a Chinese reason.
     """
     started = time.monotonic()
     result = {"ok": False, "ms": 0, "reason": ""}

@@ -9,6 +9,7 @@ raise; failures become ``ok=False`` with a Chinese reason.
 import socket
 import threading
 import unittest
+from unittest import mock
 
 from asr1803_diag.server import probe_device_network
 
@@ -73,6 +74,25 @@ class ConnectivityProbeTest(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertIn("reason", result)
         self.assertIsInstance(result["ms"], int)
+
+    def test_probe_uses_device_route_address_for_routed_device(self):
+        # Device behind a router: 192.168.1.1 is not on the PC's own subnet
+        # (the PC sits on the router's 192.168.10.x Wi-Fi), yet it is reachable
+        # through the router. The probe binds to the local address of the
+        # route to the device instead of requiring a direct/same-subnet link.
+        server = LoopbackTcpServer()
+        try:
+            with mock.patch(
+                "asr1803_diag.server._local_address_for", return_value="127.0.0.1"
+            ) as local:
+                result = probe_device_network(
+                    "http://192.168.1.1", f"127.0.0.1:{server.port}", 2000
+                )
+        finally:
+            server.stop()
+        self.assertTrue(result["ok"], result)
+        local.assert_called_once_with("192.168.1.1", 80)
+        self.assertEqual(server.peers[0][0], "127.0.0.1")
 
 
 if __name__ == "__main__":

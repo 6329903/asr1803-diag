@@ -1,80 +1,174 @@
 package com.asr1803.diag;
 
 import android.net.ConnectivityManager;
-import android.net.LinkAddress;
+import android.net.IpPrefix;
 import android.net.LinkProperties;
 import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.RouteInfo;
 
-import java.net.Inet4Address;
 import java.net.InetAddress;
+import java.net.UnknownHostException;
 
 /**
- * Locate and bind the Wi-Fi network that serves the portable WiFi device.
+ * Locate and bind the local network that can reach the portable WiFi device.
  *
- * <p>The device is recognised solely by its address: gateway {@code 192.168.1.1}
- * or a host address on {@code 192.168.1.0/24}. The classifier is a pure function
- * so the rule is JVM-testable; the remaining methods are thin wrappers around
- * {@link ConnectivityManager} and are verified on a device.
+ * <p>The device is not always the phone's own hotspot: it can also sit behind
+ * a router (for example as the router's WAN uplink, or on the same LAN), so
+ * the phone is connected to the router's Wi-Fi while the configured device
+ * address (default {@code 192.168.1.1}) is still reachable. The device network
+ * is therefore the Wi-Fi/Ethernet network whose routes cover the configured
+ * device address — a specific subnet route (preferred, more specific prefix
+ * wins) or the network's default route — instead of a hard-coded gateway
+ * {@code 192.168.1.1} / {@code 192.168.1.0/24} check.
  *
- * <p>Never binds "any Wi-Fi": when no candidate matches, {@link #findDeviceWifi}
- * returns {@code null} and the caller must show the not-device message. The
- * fingerprint gate lives inside {@link DeviceClient}, not here.
+ * <p>Cellular and VPN networks are never selected, so a phone on mobile data
+ * alone still reports "connect to the device Wi-Fi" rather than sending
+ * credentials over cellular. When no candidate network covers the device
+ * address, {@link #findDeviceWifi(ConnectivityManager, String)} returns
+ * {@code null} and the caller shows the not-connected hint.
+ *
+ * <p>The route classifier ({@link #prefixContains(byte[], int, byte[])} and
+ * {@link #deviceTarget(String)}) is plain Java and JVM-testable; the remaining
+ * methods are thin wrappers around {@link ConnectivityManager}.
  */
 final class DeviceNetwork {
-    private static final int DEVICE_GATEWAY_IPV4 = 0xC0A80101; // 192.168.1.1
-    private static final String DEVICE_SUBNET_PREFIX = "192.168.1.";
-
     private DeviceNetwork() {
     }
 
     /**
-     * Return {@code true} when the route gateway is the device gateway or the
-     * local address is on the device subnet.
-     *
-     * @param gatewayIpv4 route gateway in network byte order, or {@code 0}
-     * @param localIpv4   the interface's IPv4 address in dotted form, or {@code null}
-     */
-    static boolean isDeviceNetwork(int gatewayIpv4, String localIpv4) {
-        if (gatewayIpv4 == DEVICE_GATEWAY_IPV4) {
-            return true;
-        }
-        return localIpv4 != null && localIpv4.startsWith(DEVICE_SUBNET_PREFIX);
-    }
-
-    /**
-     * Find the device Wi-Fi network, or {@code null} when none matches.
-     *
-     * <p>Scans every network's routes for a device gateway, falling back to the
-     * interface's IPv4 subnet when the route gateway is unspecified.
-     *
-     * <p>{@code getAllNetworks()} is deprecated since API 31, but it is the only
-     * synchronous way to enumerate networks; the tracked {@code NetworkCallback}
-     * replacement lives in the caller's lifecycle (Task 7). Suppressed so the
-     * build stays warning-free.
+     * Find the Wi-Fi/Ethernet network that can route to {@code deviceAddress}
+     * (an IP literal with an optional {@code http://} prefix and port), or
+     * {@code null} when none covers it.
      */
     @SuppressWarnings("deprecation")
-    static Network findDeviceWifi(ConnectivityManager cm) {
+    static Network findDeviceWifi(ConnectivityManager cm, String deviceAddress) {
         if (cm == null) {
             return null;
         }
+        InetAddress target = deviceTarget(deviceAddress);
+        if (target == null) {
+            return null;
+        }
+        Network active = cm.getActiveNetwork();
+        Network best = null;
+        int bestPrefix = -1;
         for (Network network : cm.getAllNetworks()) {
+            NetworkCapabilities caps = cm.getNetworkCapabilities(network);
+            if (caps == null) {
+                continue;
+            }
+            if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                    && !caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
+                continue;
+            }
             LinkProperties properties = cm.getLinkProperties(network);
             if (properties == null) {
                 continue;
             }
-            String localIpv4 = localIpv4(properties);
             for (RouteInfo route : properties.getRoutes()) {
-                InetAddress gateway = route.getGateway();
-                if (gateway == null || !(gateway instanceof Inet4Address)) {
+                IpPrefix destination = route.getDestination();
+                if (destination == null) {
                     continue;
                 }
-                if (isDeviceNetwork(ipv4ToInt(gateway), localIpv4)) {
-                    return network;
+                int prefixLength = destination.getPrefixLength();
+                boolean covers = prefixContains(
+                        destination.getAddress().getAddress(),
+                        prefixLength,
+                        target.getAddress());
+                if (!covers) {
+                    continue;
+                }
+                boolean better = prefixLength > bestPrefix
+                        || (prefixLength == bestPrefix && network.equals(active));
+                if (better) {
+                    bestPrefix = prefixLength;
+                    best = network;
                 }
             }
         }
-        return null;
+        return best;
+    }
+
+    /**
+     * Extract the host from a configured device address such as
+     * {@code 192.168.1.1}, {@code 192.168.1.1:8080},
+     * {@code http://192.168.1.1} or {@code [fe80::1]:8080}. Only IP literals
+     * and {@code localhost} are accepted (the same subset as
+     * {@link DeviceClient} allows); nothing else is resolved via DNS.
+     */
+    static InetAddress deviceTarget(String deviceAddress) {
+        if (deviceAddress == null) {
+            return null;
+        }
+        String text = deviceAddress.trim();
+        if (text.isEmpty()) {
+            return null;
+        }
+        int scheme = text.indexOf("://");
+        if (scheme >= 0) {
+            text = text.substring(scheme + 3);
+        }
+        String host;
+        if (text.startsWith("[")) {
+            int close = text.indexOf(']');
+            if (close < 0) {
+                return null;
+            }
+            host = text.substring(1, close);
+        } else {
+            int slash = text.indexOf('/');
+            if (slash >= 0) {
+                text = text.substring(0, slash);
+            }
+            int colon = text.indexOf(':');
+            if (colon >= 0) {
+                text = text.substring(0, colon);
+            }
+            host = text;
+        }
+        host = host.trim();
+        if (host.isEmpty()) {
+            return null;
+        }
+        boolean literal = host.indexOf(':') >= 0
+                || host.matches("\\d{1,3}(\\.\\d{1,3}){3}");
+        if (!literal && !"localhost".equalsIgnoreCase(host)) {
+            return null;
+        }
+        try {
+            return InetAddress.getByName(host);
+        } catch (UnknownHostException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Return {@code true} when {@code address} falls inside the network prefix
+     * {@code prefix}/{@code prefixBits} (IPv4 or IPv6 byte arrays of equal
+     * length).
+     */
+    static boolean prefixContains(byte[] prefix, int prefixBits, byte[] address) {
+        if (prefix == null || address == null || prefix.length != address.length) {
+            return false;
+        }
+        if (prefixBits < 0 || prefixBits > address.length * 8) {
+            return false;
+        }
+        int fullBytes = prefixBits / 8;
+        for (int i = 0; i < fullBytes; i++) {
+            if (prefix[i] != address[i]) {
+                return false;
+            }
+        }
+        int remainder = prefixBits % 8;
+        if (remainder != 0) {
+            int mask = (0xFF << (8 - remainder)) & 0xFF;
+            if ((prefix[fullBytes] & mask) != (address[fullBytes] & mask)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** Make {@code network} the process default; the caller owns the lifecycle. */
@@ -91,24 +185,5 @@ final class DeviceNetwork {
             return;
         }
         cm.bindProcessToNetwork(null);
-    }
-
-    private static String localIpv4(LinkProperties properties) {
-        for (LinkAddress address : properties.getLinkAddresses()) {
-            InetAddress inet = address.getAddress();
-            if (inet instanceof Inet4Address && !inet.isLoopbackAddress()) {
-                return inet.getHostAddress();
-            }
-        }
-        return null;
-    }
-
-    /** Convert an IPv4 address to the network-byte-order int used by the classifier. */
-    private static int ipv4ToInt(InetAddress address) {
-        byte[] bytes = address.getAddress();
-        return ((bytes[0] & 0xFF) << 24)
-                | ((bytes[1] & 0xFF) << 16)
-                | ((bytes[2] & 0xFF) << 8)
-                | (bytes[3] & 0xFF);
     }
 }

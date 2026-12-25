@@ -77,7 +77,8 @@ public final class MainActivity extends Activity {
     private void bindDeviceNetwork() {
         ConnectivityManager cm = getSystemService(ConnectivityManager.class);
         DeviceNetwork.unbind(cm);
-        Network device = DeviceNetwork.findDeviceWifi(cm);
+        Network device = DeviceNetwork.findDeviceWifi(
+                cm, Bridge.configuredAddress(this));
         DeviceNetwork.bind(cm, device);
     }
 
