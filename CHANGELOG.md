@@ -2,6 +2,13 @@
 
 本项目电脑版与 Android 客户端**分开发布、独立更新**：电脑版只认 `pc-vX.Y.Z` 标签的 Release，Android 只认 `android-vX.Y.Z` 标签的 Release，两端的版本号各自递增、互不影响。
 
+## 手机版 0.1.9（2026-12-26）
+
+附件：`asr1803-diag.apk`（Android 7.0+，调试签名，可直接侧载安装）。
+
+- **修复 MIUI / 红米手机上「下载并安装更新」没有反应**：MIUI 的软件包安装器（`com.miui.packageinstaller` 5.5.x）在 Android 14 及以下会拦截并静默关闭 `PackageInstaller` 会话式安装（系统日志 `blocked session install because sdk version too low`），页面上却仍提示「下载并通过校验，请在弹出的系统安装界面确认安装」。现在检测到 MIUI 安装器时改用系统通用的 `ACTION_VIEW` + `content://` 安装意图（新增只读的 `ApkFileProvider`，只按次授权缓存目录 `updates` 下的更新包，不导出），MIUI 会正常弹出安装确认界面；其它系统仍走原来的 `PackageInstaller` 会话流程。
+- 其余功能与手机版 0.1.8 相同。
+
 ## 电脑版 0.1.10（2026-12-26）
 
 附件：`asr1803-diag.exe`（Windows 10/11 x64，免安装单文件，未做代码签名）。

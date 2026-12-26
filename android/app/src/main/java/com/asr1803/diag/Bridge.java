@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInstaller;
+import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
 import android.net.Uri;
 import android.net.Network;
@@ -53,6 +54,8 @@ import java.util.concurrent.Executors;
 public final class Bridge {
     static final String DEFAULT_DEVICE_ADDRESS = "192.168.1.1";
     static final String ACTION_INSTALL_STATUS = "com.asr1803.diag.action.INSTALL_STATUS";
+    static final String MIUI_INSTALLER_PACKAGE = "com.miui.packageinstaller";
+    static final String APK_MIME_TYPE = "application/vnd.android.package-archive";
 
     private static final String PREFS = "asr1803_settings";
     private static final String KEY_ADDRESS = "device_address";
@@ -357,6 +360,10 @@ public final class Bridge {
                     "请先在系统设置中允许本应用「安装未知应用」，然后再点一次下载更新",
                     false, false, false);
         }
+        if (usesMiuiInstaller()) {
+            startLegacyInstaller(apk);
+            return;
+        }
         PackageInstaller installer = activity.getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
                 PackageInstaller.SessionParams.MODE_FULL_INSTALL);
@@ -387,6 +394,40 @@ public final class Bridge {
             session.commit(pending.getIntentSender());
         } catch (IOException | RuntimeException e) {
             throw new BridgeError("分发更新包失败，请稍后重试", false, false, false);
+        }
+    }
+
+    /**
+     * Whether the system package installer is MIUI's. MIUI PackageInstaller
+     * (5.5.x) silently finishes the confirmation activity for
+     * {@code PackageInstaller} session installs on Android 14 and below
+     * ("blocked session install because sdk version too low"), so the update
+     * is handed over through the classic install intent instead.
+     */
+    private boolean usesMiuiInstaller() {
+        try {
+            activity.getPackageManager().getPackageInfo(MIUI_INSTALLER_PACKAGE, 0);
+            return true;
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Classic {@code ACTION_VIEW} install of a content URI: the path every file
+     * manager and browser uses, which MIUI's installer accepts on all versions.
+     * The URI is served read-only by {@link ApkFileProvider} and granted to the
+     * installer for this intent only.
+     */
+    private void startLegacyInstaller(File apk) throws BridgeError {
+        Intent intent = new Intent(Intent.ACTION_VIEW)
+                .setDataAndType(ApkFileProvider.uriFor(apk), APK_MIME_TYPE)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        | Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            activity.startActivity(intent);
+        } catch (RuntimeException e) {
+            throw new BridgeError("无法启动系统安装程序，请稍后重试", false, false, false);
         }
     }
 

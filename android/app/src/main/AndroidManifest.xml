@@ -6,6 +6,13 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- Package visibility for the MIUI package installer, so Bridge can tell
+         whether the session-install flow is blocked and fall back to the
+         classic content:// install intent. -->
+    <queries>
+        <package android:name="com.miui.packageinstaller" />
+    </queries>
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
@@ -20,5 +27,14 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Serves the downloaded update APK to the system installer on MIUI,
+             where PackageInstaller sessions are blocked. Read-only and not
+             exported; access is granted per install intent. -->
+        <provider
+            android:name=".ApkFileProvider"
+            android:authorities="com.asr1803.diag.updates"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>
