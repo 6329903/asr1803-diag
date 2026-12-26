@@ -189,6 +189,7 @@ class LocalServer:
         )
         self._config_path = Path(config_path) if config_path is not None else None
         self._lock = threading.Lock()
+        self._device_generation = 0
         self._device_summary: dict | None = None
         self._last_selfcheck: dict | None = None
         self._server: ThreadingHTTPServer | None = None
@@ -269,6 +270,7 @@ class LocalServer:
         values are attached under ``pcc`` so the device card can show them.
         """
         with self._lock:
+            generation = self._device_generation
             device = self._make_device()
             try:
                 summary = status_metrics(parse_status(device.fetch_status_xml()))
@@ -278,6 +280,10 @@ class LocalServer:
         if pcc_summary is not None:
             summary["pcc"] = pcc_summary
         with self._lock:
+            # PCC polling runs outside the device lock. A settings change
+            # during that interval invalidates the whole refresh.
+            if generation != self._device_generation:
+                raise DeviceError("设备地址已更改，请重新刷新。")
             self._device_summary = summary
         return summary
 
@@ -352,15 +358,16 @@ class LocalServer:
         if not isinstance(values["pcc_enabled"], bool):
             raise ValueError("PCC 开关必须是布尔值")
         updated = Config(**values)
-        base_changed = updated.device_base != self.config.device_base
         # Apply the settings and drop per-device caches under the device lock,
         # so a refresh/self-check racing this change cannot leave the previous
         # device's data displayed as current afterwards.
         with self._lock:
+            base_changed = updated.device_base != self.config.device_base
             save_config(updated, self._config_path)
             for name, value in asdict(updated).items():
                 setattr(self.config, name, value)
             if base_changed:
+                self._device_generation += 1
                 self._device_summary = None
                 self._last_selfcheck = None
         return self.settings_summary()

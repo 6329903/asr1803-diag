@@ -13,7 +13,6 @@
 
 (function () {
   const TOKEN_KEY = "asr1803.local-token";
-  const THEME_KEY = "asr1803.theme";
   const SELFCHECK_TIMEOUT_MS = 120000;
   const OVERVIEW_POLL_MS = 5000;
   // The serial poll needs ~4.7 s (four bounded AT waits plus settle); re-read
@@ -65,6 +64,10 @@
   let updateUrl = "";
   let updatePollTimer = null;
   let lastSettingsBase = "";
+  // Overview is a cache, not a progress feed. A local check owns the
+  // report (including its errors) until the next explicit check.
+  let restoreReport = true;
+  let deviceGeneration = 0;
 
   function storageGet(key) {
     try {
@@ -214,33 +217,104 @@
   }
 
   // -- theme ----------------------------------------------------------
-  function applyTheme(theme) {
-    document.documentElement.dataset.theme = theme;
-    const dark = theme === "dark";
-    dom.themeBtn.textContent = dark ? "浅色" : "深色";
-    dom.themeBtn.setAttribute("aria-pressed", dark ? "true" : "false");
-  }
+  function initAppearance() {
+    const system = window.matchMedia("(prefers-color-scheme: dark)");
+    const picker = document.getElementById("appearance");
+    const buttons = picker.querySelectorAll("button");
+    let choice = "auto";
+    try {
+      const saved = sessionStorage.getItem("asr1803.theme");
+      if (saved === "light" || saved === "dark") choice = saved;
+    } catch (error) { /* Storage is optional in a WebView. */ }
 
-  function initTheme() {
-    let theme = storageGet(THEME_KEY);
-    if (theme !== "dark" && theme !== "light") {
-      const prefersDark =
-        typeof window.matchMedia === "function" &&
-        window.matchMedia("(prefers-color-scheme: dark)").matches;
-      theme = prefersDark ? "dark" : "light";
+    function apply() {
+      const theme = choice === "auto" ? (system.matches ? "dark" : "light") : choice;
+      document.documentElement.dataset.theme = theme;
+      picker.dataset.mode = choice;
+      buttons.forEach((button) => {
+        button.setAttribute("aria-pressed", String(button.dataset.mode === choice));
+      });
     }
-    applyTheme(theme);
+    buttons.forEach((button) => {
+      button.addEventListener("click", () => {
+        choice = button.dataset.mode;
+        try {
+          sessionStorage.setItem("asr1803.theme", choice);
+        } catch (error) { /* Keep the in-memory choice. */ }
+        apply();
+      });
+    });
+    if (system.addEventListener) system.addEventListener("change", apply);
+    else if (system.addListener) system.addListener(apply);
+    apply();
   }
 
-  function toggleTheme() {
-    const next =
-      document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-    storageSet(THEME_KEY, next);
-    applyTheme(next);
+  let previousDevice = "";
+  let previousSignal = null;
+
+  function updateDelta(device, dbm) {
+    const delta = document.getElementById("signalDelta");
+    const key = device && (device.imei || device.sn);
+    if (!key || key !== previousDevice || !Number.isFinite(dbm)) {
+      delta.hidden = true;
+    } else if (Number.isFinite(previousSignal) && previousSignal !== dbm) {
+      const diff = dbm - previousSignal;
+      delta.textContent = "较上次 " + (diff > 0 ? "+" : "−") + Math.abs(diff) + " dB";
+      delta.hidden = false;
+    } else {
+      delta.hidden = true;
+    }
+    previousDevice = key;
+    previousSignal = dbm;
   }
 
   // -- device overview ------------------------------------------------
+  // A fixed display scale, independent of the shared diagnostic thresholds.
+  function updateMeter(device, fresh = true) {
+    const dbm = device && device.signal_dbm;
+    if (fresh || dbm !== previousSignal) updateDelta(device, dbm);
+    const battery = device && device.battery_percent;
+    const valid = Number.isFinite(dbm);
+    const charged = Number.isFinite(battery) && battery >= 0 && battery <= 100;
+    const minDbm = -120;
+    const maxDbm = -50;
+    const level = valid
+      ? Math.max(0, Math.min(100, (dbm - minDbm) * 100 / (maxDbm - minDbm)))
+      : 0;
+    const pointer = document.getElementById("pointer");
+    pointer.setAttribute("visibility", valid ? "visible" : "hidden");
+    pointer.setAttribute("transform", "rotate(" + (level * 2.2 - 110) + ")");
+    document.getElementById("level").setAttribute("visibility", level ? "visible" : "hidden");
+    document.getElementById("level").setAttribute("stroke-dashoffset", 100 - level);
+    document.getElementById("power").setAttribute("width", charged ? battery * 2 : 0);
+    showReading("field-signal", valid ? String(dbm) : "—");
+    showReading("field-battery", charged ? battery + "%" : "—");
+  }
+
+  function showReading(id, value) {
+    const node = document.getElementById(id);
+    if (node.textContent === value) return;
+    const rising = parseFloat(value) > parseFloat(node.textContent);
+    node.textContent = value;
+    // Keep the measured value exact. Only animate the changed glyphs.
+    if (node.animate && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      node.animate([
+        { opacity: 0.4, transform: rising ? "translateY(8px)" : "translateY(-8px)" },
+        { opacity: 1, transform: "translateY(0)" }
+      ], { duration: 340, easing: "cubic-bezier(.22,.78,.23,1)" });
+    }
+  }
+
+  function updateOverview(device, fresh) {
+    updateMeter(device, fresh);
+    document.getElementById("operator").textContent = textOr(device.operator, "运营商未知");
+    document.getElementById("band").textContent = textOr(device.band, "频段未知");
+    document.getElementById("sim").textContent =
+      device.sim_slot === 1 || device.sim_slot === 2 ? "SIM 卡 " + device.sim_slot : "卡槽未知";
+  }
+
   function emptyDeviceMessage(message) {
+    updateOverview({});
     dom.deviceSummary.textContent = "";
     dom.deviceSummary.appendChild(el("p", "empty", message));
     dom.deviceSummary.appendChild(
@@ -252,31 +326,13 @@
     );
   }
 
-  function renderDevice(device) {
+  function renderDevice(device, fresh = true) {
     if (!device || typeof device !== "object") {
       emptyDeviceMessage("尚未读取设备信息。请先连接设备，然后点击「刷新设备」。");
       return;
     }
-    const signal = Number.isFinite(device.signal_dbm)
-      ? device.signal_dbm + " dBm"
-      : "未读取";
-    const battery =
-      Number.isFinite(device.battery_percent) &&
-      device.battery_percent >= 0 &&
-      device.battery_percent <= 100
-        ? device.battery_percent + "%"
-        : "未读取";
-    const sim =
-      device.sim_slot === 1 || device.sim_slot === 2
-        ? "SIM 卡 " + device.sim_slot
-        : "未知";
-
+    updateOverview(device, fresh);
     const metrics = [
-      ["运营商", textOr(device.operator, "未读取"), !device.operator],
-      ["频段", textOr(device.band, "未读取"), !device.band],
-      ["信号", signal, !Number.isFinite(device.signal_dbm)],
-      ["电量", battery, !Number.isFinite(device.battery_percent)],
-      ["SIM 卡", sim, !(device.sim_slot === 1 || device.sim_slot === 2)],
       ["IMEI", textOr(device.imei, "未读取"), !device.imei],
       ["SN", textOr(device.sn, "未读取"), !device.sn],
       ["ICCID", textOr(device.iccid, "未读取"), !device.iccid],
@@ -312,12 +368,14 @@
       showToast("缺少本地令牌，请从程序启动时打开的页面进入。", "error");
       return;
     }
+    const generation = deviceGeneration;
     setBusy(dom.refreshBtn, true, "读取中…");
     try {
       const data = await api("/api/device/refresh", {
         method: "POST",
         timeout: 30000,
       });
+      if (generation !== deviceGeneration) return;
       renderDevice(data && data.device);
       showToast("设备信息已刷新。", "ok");
     } catch (error) {
@@ -679,32 +737,18 @@
     dom.updateActions.hidden = true;
 
     if (!data || typeof data !== "object") {
-      dom.updateStatus.className = "pcc-status is-ok";
-      dom.updateStatus.textContent = "当前已是最新版本。";
+      dom.updateStatus.className = "pcc-status is-warn";
+      dom.updateStatus.textContent = "检查更新未完成，请稍后重试。";
       return;
     }
     if (data.current) {
       dom.updateCurrent.textContent = "v" + String(data.current);
     }
-    const currentLabel = data.current ? "v" + String(data.current) : "";
-    if (data.configured === false) {
-      dom.updateStatus.className = "pcc-status is-ok";
-      dom.updateStatus.textContent =
-        "当前已是最新版本" + (currentLabel ? "（当前版本 " + currentLabel + "）" : "") + "。";
-      return;
-    }
-    if (data.ok !== true) {
-      const error = textOr(data.error, "");
-      const noRelease =
-        !error || error.indexOf("404") >= 0 || error.indexOf("未找到发布版本") >= 0;
-      dom.updateStatus.className = "pcc-status " + (noRelease ? "is-ok" : "is-warn");
-      dom.updateStatus.textContent = noRelease
-        ? "当前已是最新版本" +
-          (currentLabel ? "（当前版本 " + currentLabel + "）" : "") +
-          "。"
-        : "当前已是最新版本" +
-          (currentLabel ? "（当前版本 " + currentLabel + "）" : "") +
-          "；检查更新未完成：" + error;
+    if (data.configured === false || data.ok !== true) {
+      dom.updateStatus.className = "pcc-status is-warn";
+      dom.updateStatus.textContent = data.configured === false
+        ? "未配置更新来源，无法检查更新。"
+        : "检查更新未完成：" + textOr(data.error, "请稍后重试。");
       return;
     }
 
@@ -939,7 +983,7 @@
       data = await api("/api/update/check", { timeout: 15000 });
       renderUpdate(data);
     } catch (error) {
-      renderUpdate(null);
+      renderUpdate({ ok: false, error: describeError(error) });
     } finally {
       setBusy(dom.updateCheckBtn, false, "检查更新");
     }
@@ -965,6 +1009,7 @@
 
   // -- self-check -----------------------------------------------------
   function setSummary(text, tone) {
+    document.getElementById("reportCount").textContent = "";
     dom.selfcheckSummary.className = "summary" + (tone ? " is-" + tone : "");
     dom.selfcheckSummary.textContent = text;
   }
@@ -1050,6 +1095,10 @@
         el("span", "summary-meta", "自检时间：" + checkedAt)
       );
     }
+    if (Array.isArray(result.items) && result.items.length) {
+      const passed = result.items.filter((item) => item.status === "pass").length;
+      document.getElementById("reportCount").textContent = passed + " / " + result.items.length + " 项通过";
+    }
     renderSelfcheckItems(result.items);
   }
 
@@ -1058,6 +1107,8 @@
       showToast("缺少本地令牌，请从程序启动时打开的页面进入。", "error");
       return;
     }
+    restoreReport = false;
+    const generation = deviceGeneration;
     setBusy(dom.selfcheckBtn, true, "自检中…");
     setSummary("正在自检，请稍候…", "running");
     showProgress();
@@ -1066,8 +1117,9 @@
         method: "POST",
         timeout: SELFCHECK_TIMEOUT_MS,
       });
-      renderSelfcheckResult(result);
+      if (generation === deviceGeneration) renderSelfcheckResult(result);
     } catch (error) {
+      if (generation !== deviceGeneration) return;
       dom.selfcheckItems.textContent = "";
       setSummary(describeError(error), "fail");
       showToast(describeError(error), "error");
@@ -1123,6 +1175,7 @@
     dom.settingsPanel.hidden = false;
     dom.settingsPanel.setAttribute("aria-hidden", "false");
     dom.drawerBackdrop.hidden = false;
+    document.querySelector(".page").inert = true;
     document.body.classList.add("drawer-open");
     loadSettings();
     window.requestAnimationFrame(() => dom.settingsDeviceBase.focus());
@@ -1135,6 +1188,7 @@
     dom.settingsPanel.hidden = true;
     dom.settingsPanel.setAttribute("aria-hidden", "true");
     dom.drawerBackdrop.hidden = true;
+    document.querySelector(".page").inert = false;
     document.body.classList.remove("drawer-open");
     dom.settingsBtn.focus();
   }
@@ -1159,6 +1213,11 @@
       closeSettings();
       showToast("设置已保存。", "ok");
       if (saved && saved.device_base !== previousBase) {
+        deviceGeneration += 1;
+        restoreReport = false;
+        stopProgress();
+        dom.selfcheckItems.textContent = "";
+        setSummary("设备地址已更改，请重新自检。", "info");
         renderDevice(null);
         showToast("设备地址已更新，请重新读取设备信息。", "ok");
       }
@@ -1182,14 +1241,17 @@
 
   // -- overview -------------------------------------------------------
   async function loadOverview() {
+    const generation = deviceGeneration;
     try {
       const data = await api("/api/overview", { timeout: 10000 });
+      if (generation !== deviceGeneration) return;
       if (data && typeof data.version === "string" && data.version) {
         dom.updateCurrent.textContent = "v" + data.version;
       }
-      renderDevice(data && data.device);
+      renderDevice(data && data.device, false);
       renderPcc(data && data.pcc);
-      if (data && data.selfcheck) {
+      if (restoreReport && data && data.selfcheck) {
+        restoreReport = false;
         renderSelfcheckResult(data.selfcheck);
       }
     } catch (error) {
@@ -1244,11 +1306,19 @@
     dom.settingsError = document.getElementById("settingsError");
     dom.settingsDeviceBase.placeholder = DEVICE_PLACEHOLDER;
     dom.drawerBackdrop = document.getElementById("drawerBackdrop");
-    dom.themeBtn = document.getElementById("themeBtn");
     dom.toast = document.getElementById("toast");
   }
 
   function bindEvents() {
+    const tools = document.querySelectorAll(".workspace nav button");
+    tools.forEach((button) => {
+      button.addEventListener("click", () => {
+        tools.forEach((tool) => {
+          tool.setAttribute("aria-pressed", String(tool === button));
+          document.getElementById(tool.getAttribute("aria-controls")).hidden = tool !== button;
+        });
+      });
+    });
     dom.refreshBtn.addEventListener("click", refreshDevice);
     dom.pccRefreshBtn.addEventListener("click", refreshPcc);
     dom.selfcheckBtn.addEventListener("click", runSelfCheck);
@@ -1264,7 +1334,6 @@
     dom.settingsCancel.addEventListener("click", closeSettings);
     dom.drawerBackdrop.addEventListener("click", closeSettings);
     dom.settingsForm.addEventListener("submit", onSettingsSubmit);
-    dom.themeBtn.addEventListener("click", toggleTheme);
     document.addEventListener("keydown", onKeyDown);
     document.addEventListener("visibilitychange", onVisibilityChange);
     // Closing the tab: release the serial port so other instances can use it.
@@ -1276,7 +1345,7 @@
   function boot() {
     collectDom();
     takeTokenFromHash();
-    initTheme();
+    initAppearance();
     bindEvents();
     if (getToken()) {
       loadOverview();

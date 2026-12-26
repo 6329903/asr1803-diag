@@ -99,7 +99,7 @@
 - 更新源默认为 `6329903/asr1803-diag`。检查请求固定为 `GET https://api.github.com/repos/<owner>/<repo>/releases?per_page=100`：HTTPS、固定主机 `api.github.com`、不跟随重定向、忽略代理环境变量；留空或占位值时直接返回「未配置更新源」。PC 只取 `pc-vX.Y.Z` 标签、Android 只取 `android-vX.Y.Z` 标签的稳定 Release（跳过草稿与 pre-release），各自取最高版本比较，因此两端可以独立发版、互不触发更新；某端还没有对应 Release 时按当前已是最新版本处理。版本比较是纯函数（支持 `v` 前缀、缺位补 0，非法版本返回失败）；超时、403 限流、404、5xx、非法 JSON 均友好降级。
 - 一键更新（PC）：下载 `.exe` 附件，只允许 `github.com` / `*.githubusercontent.com` 的 HTTPS 地址并手动跟随重定向；Windows 上 `download_asset` 会读取系统「Internet 设置」里已启用的系统代理（`ProxyEnable`/`ProxyServer`）并显式传给请求，代理环境变量仍然忽略；按 Release 附件的 `digest`（SHA-256）校验；后台线程下载，进度经 `/api/update/progress` 轮询；校验通过后把旧 exe 改名为 `*.old-<ts>`、写入新版并启动（清理 `_PYI_*` 环境变量），旧进程退出并在下次启动时清理旧文件；替换/启动失败回滚原版本。仅打包后的 Windows exe 支持自替换。
 - 一键更新（Android）：下载 `.apk` 附件（同样只允许 GitHub 下载主机、手动跟随重定向、SHA-256 校验）到应用缓存，再提交给系统安装界面让用户确认；未授予「安装未知应用」时引导到系统设置。系统安装器为 MIUI 的 `com.miui.packageinstaller` 时走标准 `ACTION_VIEW` + `content://` 安装意图（只读的 `ApkFileProvider` 仅按次授权缓存目录 `updates` 下的更新包），因为 MIUI 5.5.x 在 Android 14 及以下会静默关闭 `PackageInstaller` 会话的确认界面（`blocked session install because sdk version too low`）；其它系统仍走 `PackageInstaller` 会话。
-- 页面行为：点击「检查更新」后，没有检测到新版本（包括 404 尚未发布 Release）时提示「当前已是最新版本」；检测到可自动安装的新版本时直接进入下载 → 校验 → 安装/重启流程，缺少检验值或不是打包版时退回发布页手动下载。
+- 页面行为：点击「检查更新」后，成功读取列表且无更高版本时提示「当前已是最新版本」。超时、404 等错误单独提示检查未完成；检测到可自动安装的新版本时直接进入下载 → 校验 → 安装/重启流程，缺少检验值或不是打包版时退回发布页手动下载。
 - 发布页/附件链接只接受 `https://github.com/...`。Android 端检查与下载走系统默认网络（临时解除设备 Wi-Fi 绑定后恢复），打开链接前再次校验主机并用系统浏览器 Intent 打开。
 
 ### 本地 HTTP 服务（`server.py`）
@@ -109,13 +109,13 @@
 - 响应附带严格 CSP、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`、`Cache-Control: no-store` 与 `X-Content-Type-Options: nosniff`。
 - 服务自身不主动联系设备：概览只读进程内缓存；设备操作串行化，并在创建客户端前重新校验设备地址。
 - 可选的联网连通性探测会把 socket 绑定到路由到设备地址所用的本地地址：设备直连时即设备网卡，设备经路由器可达时即通往该路由器的网卡，从而沿访问设备的路径发起探测而不是落到电脑的其它接口上。
-- `POST /api/device/refresh` 在读取设备状态之外，如配置了 PCC 监视器（USB AT 串口可用），会额外执行一次只读 PCC/QCI 读取并把结果附在设备概览的 `pcc` 字段（QCI、上下行 AMBR、速率档位等），供「设备信息」卡片展示；串口不可用或读取失败不影响刷新。
+- `POST /api/device/refresh` 在读取设备状态之外，如配置了 PCC 监视器（USB AT 串口可用），会额外执行一次只读 PCC/QCI 读取并把结果附在设备概览的 `pcc` 字段（QCI、上下行 AMBR、速率档位等），供设备监测区展示；串口不可用或读取失败不影响刷新。
 
 ### 本地页面（`pc/web`）
 
 - 单页 HTML/CSS/JS，无外部链接、无内联脚本，所有设备字符串用 `textContent` 渲染，避免注入。
 - 令牌从 URL 片段读取一次后存入 `sessionStorage`，并立即从地址栏清除。
-- 展示设备概览、驱动状态、自检结果（可选下载 JSON）、PCC/QCI 卡片与「检查更新」卡片；设置仅覆盖设备地址、COM 口、连通性与 PCC 开关。
+- 设备监测区显示只读概览和信号仪表。工作区可切换自检报告（可下载 JSON）、USB 驱动、串口质量与软件更新。设备设置包括地址、COM 口、连通性与 PCC 开关。外观偏好只存于本次浏览会话。
 
 ### Android 客户端（`android/`）
 

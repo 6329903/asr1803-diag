@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import requests
 
@@ -64,6 +65,16 @@ class ServerTest(unittest.TestCase):
             "pass",
         )
         self.assertEqual(self.srv.last_selfcheck["status"], "pass")
+
+    def test_selfcheck_skips_nonfinite_rsrp(self):
+        xml = FakeDevice().fetch_status_xml().replace(
+            "<rsrp>-67</rsrp>", "<rsrp>1e309</rsrp><lte_rsrp>-73</lte_rsrp>"
+        )
+        with patch.object(FakeDevice, "fetch_status_xml", return_value=xml):
+            r = requests.post(self.base + "/api/selfcheck", headers=self.h(), timeout=10)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["device"]["signal_dbm"], -73)
+        self.assertEqual(r.json()["device"]["battery_percent"], 82)
 
     def test_host_header_checked(self):
         r = requests.get(
@@ -132,6 +143,17 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(body["device"]["imei"], "860000000000001")
         self.assertEqual(self.created, 1)
         self.assertEqual(self.srv.device_summary["imei"], "860000000000001")
+
+    def test_address_change_during_pcc_discards_old_device(self):
+        def switch_device():
+            self.srv.update_settings({"device_base": "http://192.168.8.1"})
+
+        with patch.object(self.srv, "_pcc_refresh_summary", side_effect=switch_device):
+            response = requests.post(
+                self.base + "/api/device/refresh", headers=self.h(), timeout=5
+            )
+        self.assertEqual(response.status_code, 502)
+        self.assertIsNone(self.srv.overview()["device"])
 
     def test_device_base_change_clears_cached_device_and_selfcheck(self):
         self.assertEqual(

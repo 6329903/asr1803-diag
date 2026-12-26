@@ -218,7 +218,7 @@ def _to_int(value: str | None) -> int | None:
     except ValueError:
         try:
             return int(float(text))
-        except ValueError:
+        except (ValueError, OverflowError):
             return None
 
 

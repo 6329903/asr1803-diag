@@ -11,51 +11,97 @@
   <div class="page">
     <header class="topbar">
       <div class="brand">
-        <span class="brand-mark" aria-hidden="true"></span>
-        <div class="brand-text">
-          <span class="brand-name">ASR 1803</span>
-          <span class="brand-sub">本地设备自检</span>
-        </div>
+        <span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>
+        <h1>ASR 1803</h1>
+        <small>本地只读诊断 · 无账号 · 无遥测</small>
       </div>
-      <button id="settings-open" class="ghost small" type="button">设置</button>
+      <div class="topbar-actions">
+        <div id="appearance" role="group" aria-label="外观" data-mode="auto">
+          <button type="button" data-mode="auto" title="跟随系统" aria-label="跟随系统" aria-pressed="true">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v3m-4 0h8"/></svg>
+          </button>
+          <button type="button" data-mode="light" title="浅色" aria-label="浅色" aria-pressed="false">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
+          </button>
+          <button id="themeBtn" type="button" data-mode="dark" title="深色" aria-label="深色" aria-pressed="false">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 13A9 9 0 1 1 11 3a7.5 7.5 0 0 0 10 10Z"/></svg>
+          </button>
+        </div>
+        <button aria-label="设置" title="设置" id="settings-open" class="ghost small" type="button"><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M3 7h4m6 0h8M7 7a3 3 0 1 0 6 0 3 3 0 1 0-6 0M3 17h8m6 0h4m-10 0a3 3 0 1 0 6 0 3 3 0 1 0-6 0"/></svg></button>
+      </div>
     </header>
 
     <main>
-      <section class="hero">
-        <h1>检测工具</h1>
-        <p>连接随身 WiFi 的 Wi-Fi（或能访问它的局域网）后，一键检查设备状态。只读检测，不修改设备。</p>
-      </section>
-
-      <section class="card" aria-labelledby="summary-title">
+      <section class="card overview" aria-labelledby="summary-title">
         <div class="card-head">
-          <h2 id="summary-title">设备概览</h2>
+          <h2 id="summary-title">设备监测</h2>
           <div class="card-tools">
             <span id="summary-status" class="badge badge-info">未连接</span>
-            <button id="summary-refresh" class="ghost small" type="button">刷新</button>
+
           </div>
         </div>
-        <p id="summary-hint" class="hint">正在读取设备概览…</p>
-        <dl class="device-grid">
-          <div class="device-cell">
-            <dt>运营商</dt>
-            <dd id="field-operator">—</dd>
+        <p id="summary-hint" aria-live="polite" class="hint">正在读取设备概览…</p>
+        <div class="network">
+          <strong id="field-operator" aria-label="运营商">—</strong>
+          <span id="field-band" aria-label="频段">—</span>
+          <span id="field-sim" aria-label="SIM 卡">—</span>
+        </div>
+        <div class="instrument">
+          <svg viewBox="0 0 360 252" aria-hidden="true" fill="none">
+            <defs>
+              <linearGradient id="signalPaint" x1="0" x2="1">
+                <stop stop-color="#fc9742"/>
+                <stop offset=".64" stop-color="var(--orange)"/>
+                <stop offset="1" stop-color="#fa5834"/>
+              </linearGradient>
+              <linearGradient id="recess" x1="0" x2="0" y1="0" y2="1">
+                <stop stop-color="var(--face)"/>
+                <stop offset="1" stop-color="var(--face)" stop-opacity="0"/>
+              </linearGradient>
+            </defs>
+            <path d="M24 225 A166 166 0 1 1 336 225Z" fill="url(#recess)"/>
+            <path d="M38.11 220.65 A151 151 0 1 1 321.89 220.65" stroke="var(--track)" stroke-width="9" stroke-linecap="round"/>
+            <path d="M38.11 220.65 A151 151 0 1 1 321.89 220.65" id="level" stroke="url(#signalPaint)" stroke-width="9" stroke-linecap="round"
+                  pathLength="100" stroke-dasharray="100 101" stroke-dashoffset="100"/>
+            <path d="M49.38 216.54 A139 139 0 1 1 310.62 216.54"
+                  pathLength="70" stroke="var(--scale)" stroke-width="6" stroke-dasharray=".24 .76"/>
+            <path d="M53.14 215.17 L42.80 218.93 M45.38 179.09 L34.41 179.91 M47.68 142.25 L36.89 140.07 M59.87 107.41 L50.08 102.39 M81.04 77.18 L72.97 69.69 M109.61 53.81 L103.87 44.42 M143.44 39.05 L140.46 28.46 M180.00 34.00 L180.00 23.00 M216.56 39.05 L219.54 28.46 M250.39 53.81 L256.13 44.42 M278.96 77.18 L287.03 69.69 M300.13 107.41 L309.92 102.39 M312.32 142.25 L323.11 140.07 M314.62 179.09 L325.59 179.91 M306.86 215.17 L317.20 218.93" stroke="var(--ink)" stroke-width="1.8"/>
+            <text x="72.88" y="211.99" text-anchor="middle" fill="currentColor">−120</text>
+            <text x="68.26" y="150.41" text-anchor="middle" fill="currentColor">−110</text>
+            <text x="96.43" y="95.46" text-anchor="middle" fill="currentColor">−100</text>
+            <text x="149.12" y="63.26" text-anchor="middle" fill="currentColor">−90</text>
+            <text x="210.88" y="63.26" text-anchor="middle" fill="currentColor">−80</text>
+            <text x="263.57" y="95.46" text-anchor="middle" fill="currentColor">−70</text>
+            <text x="291.74" y="150.41" text-anchor="middle" fill="currentColor">−60</text>
+            <text x="287.12" y="211.99" text-anchor="middle" fill="currentColor">−50</text>
+            <g id="pointer" visibility="hidden">
+              <circle cx="180" cy="18" r="11" fill="var(--ink)" opacity=".12"/>
+              <circle cx="180" cy="18" r="8" stroke="var(--panel)" stroke-width="2" fill="var(--ink)"/>
+              <circle cx="180" cy="18" r="3" fill="var(--canvas)"/>
+            </g>
+          </svg>
+          <div class="readout">
+            <span class="measure-name">信号强度</span>
+            <div class="reading" aria-live="polite" aria-atomic="true">
+              <strong id="field-signal">—</strong><span class="unit">dBm</span>
+            </div>
+            <span id="signalDelta" hidden></span>
           </div>
-          <div class="device-cell">
-            <dt>频段</dt>
-            <dd id="field-band">—</dd>
-          </div>
-          <div class="device-cell">
-            <dt>信号</dt>
-            <dd id="field-signal">—</dd>
-          </div>
-          <div class="device-cell">
-            <dt>电量</dt>
-            <dd id="field-battery">—</dd>
-          </div>
-          <div class="device-cell">
-            <dt>SIM 卡</dt>
-            <dd id="field-sim">—</dd>
-          </div>
+        </div>
+        <div class="charge">
+          <span><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M3 6h16v12H3z M22 10v4 M6 9h3v6H6z M12 9h3v6h-3z"/></svg>设备电量</span>
+          <svg viewBox="0 0 200 14" preserveAspectRatio="none" aria-hidden="true">
+            <defs><mask id="segments"><path d="M0 7H200" stroke="white" stroke-width="14" stroke-dasharray="8 2"/></mask></defs>
+            <g mask="url(#segments)">
+              <rect width="200" height="14" fill="var(--track)"/>
+              <rect id="power" width="0" height="14" fill="currentColor"/>
+            </g>
+          </svg>
+          <strong id="field-battery">—</strong>
+        </div>
+        <details class="identifiers">
+          <summary>设备标识 <small>IMEI · SN · ICCID</small></summary>
+          <dl>
           <div class="device-cell">
             <dt>IMEI</dt>
             <dd id="field-imei">—</dd>
@@ -68,32 +114,34 @@
             <dt>ICCID</dt>
             <dd id="field-iccid">—</dd>
           </div>
-        </dl>
+          </dl>
+        </details>
         <p id="connectivity-chip" class="chip" hidden></p>
       </section>
 
       <section class="card" aria-labelledby="selfcheck-title">
-        <div class="card-head">
-          <h2 id="selfcheck-title">一键设备自检</h2>
+        <h2 id="selfcheck-title">自检报告</h2>
+        <div class="dock">
+          <button id="summary-refresh" type="button">刷新</button>
+          <button id="selfcheck-button" class="primary" type="button">开始自检</button>
         </div>
-        <p class="hint">读取设备状态、身份信息、限速与上报配置；开启连通性探测时会额外检查设备网络。</p>
-        <button id="selfcheck-button" class="primary wide" type="button">开始自检</button>
         <p id="selfcheck-progress" class="hint progress" aria-live="polite"></p>
 
-        <div id="result" hidden>
+        <div id="result" aria-live="polite" hidden>
           <div class="result-head">
             <span id="result-status" class="badge badge-info">—</span>
             <p id="result-summary" class="result-summary"></p>
           </div>
           <p id="result-time" class="hint"></p>
-          <div id="result-items" class="check-list"></div>
+          <details id="report-details">
+            <summary>查看检测明细</summary>
+            <div id="result-items" class="check-list"></div>
+          </details>
         </div>
       </section>
 
-      <section class="card" aria-labelledby="update-title">
-        <div class="card-head">
-          <h2 id="update-title">检查更新</h2>
-        </div>
+      <details class="updates">
+        <summary id="update-title">软件更新</summary>
         <p class="hint">当前版本 <span id="update-current">—</span>。只在你点击按钮时访问 GitHub Releases，不在后台自动检查。</p>
         <button id="update-check-button" class="primary wide" type="button">检查更新</button>
         <p id="update-status" class="hint progress" aria-live="polite"></p>
@@ -107,12 +155,14 @@
             <pre id="update-notes"></pre>
           </details>
         </div>
-      </section>
+      </details>
 
       <footer class="foot">
+        <details><summary>使用说明与联系</summary>
         <p>设备数据只在本机展示；仅在你点击「检查更新」时访问 GitHub Releases。</p>
         <p>连通性探测默认关闭；开启后仅使用内置目标。</p>
         <p>如果有问题或者想要出色鸟设备，可以加QQ: 330326827</p>
+        </details>
       </footer>
     </main>
   </div>
