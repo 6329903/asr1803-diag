@@ -14,7 +14,8 @@ BANNED_TOKENS = (
     "blockArmed",
     "custom_fw",
     "chuseniao",
-    "出色鸟",
+    # 中文品牌名「出色鸟」由品牌所有者明确要求显示在两端页面的联系小字中，
+    # 不再作为泄露关键词；域名与拼音标识仍然禁止。
     "chuseniao.com.cn",
     "192.144.143.26",
     "server_url",

@@ -11,10 +11,18 @@ class LeakScanTest(unittest.TestCase):
 
     def test_flags_brand_token(self):
         with tempfile.TemporaryDirectory() as d:
-            Path(d, "note.txt").write_text("出色鸟 服务器", encoding="utf-8")
+            Path(d, "note.txt").write_text("chuseniao.com.cn 服务器", encoding="utf-8")
             r = self.run_scan(d)
             self.assertEqual(r.returncode, 1)
             self.assertIn("note.txt", r.stdout)
+
+    def test_allows_contact_line(self):
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "index.html").write_text(
+                "如果有问题或者想要出色鸟设备，可以加QQ: 330326827",
+                encoding="utf-8",
+            )
+            self.assertEqual(self.run_scan(d).returncode, 0)
 
     def test_flags_unlock_constant(self):
         with tempfile.TemporaryDirectory() as d:

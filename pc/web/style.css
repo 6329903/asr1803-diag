@@ -751,6 +751,18 @@ body.drawer-open {
   color: var(--fail);
 }
 
+/* -- footer -------------------------------------------------------- */
+.foot {
+  margin-top: clamp(18px, 3vw, 28px);
+  color: var(--text-muted);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.foot p {
+  margin: 4px 0;
+}
+
 /* -- motion & responsive ------------------------------------------- */
 @keyframes drift {
   from {
