@@ -13,7 +13,7 @@ ASR 1803 检测工具（ASR1803 Diagnostic Tool）用于对 ASR 1803 平台随�
 | 平台 | 标签前缀 | 下载与安装 |
 | --- | --- | --- |
 | Windows 10/11 x64 | `pc-v` | 下载 `asr1803-diag.exe`。单文件免安装，核对摘要后双击运行。历史版本的 EXE 没有代码签名。 |
-| Android 7.0+ | `android-v` | 下载 `asr1803-diag.apk`，由系统确认安装。覆盖安装需要相同应用 ID 和签名证书。若提示签名冲突，请停止安装并核对来源。 |
+| Android 7.0+ | `android-v` | 下载 [0.1.10 安装包](https://github.com/6329903/asr1803-diag/releases/download/android-v0.1.10/asr1803-diag.apk)，由系统确认安装。覆盖安装需要相同应用 ID 和签名证书。若提示签名冲突，请停止安装并核对来源。 |
 
 - 校验下载文件时，可在 PowerShell 运行 `Get-FileHash .\asr1803-diag.exe -Algorithm SHA256`，APK 换用相应文件名。将结果与该版本 Release 附件的 SHA-256 逐位比对。不一致时请勿运行。
 - 在软件内选择「软件更新」→「检查更新」。如有可自动安装的新版本，会启动下载与摘要校验。Windows 打包版替换后重启，Android 需在系统界面确认。检查失败时请重试或查看发布页，不能据此判断已是最新版。
