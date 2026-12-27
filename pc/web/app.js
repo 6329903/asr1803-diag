@@ -386,19 +386,6 @@
   }
 
   // -- PCC / QCI ------------------------------------------------------
-  function qciHint(qci) {
-    if (!Number.isInteger(qci)) {
-      return "插入 USB 后读取";
-    }
-    if (qci === 9) {
-      return "默认上网承载";
-    }
-    if (qci === 5) {
-      return "IMS 信令承载";
-    }
-    return "非默认承载（可能被限速）";
-  }
-
   function ambrText(value) {
     return Number.isFinite(value) ? value + " kbps" : "—";
   }
@@ -443,9 +430,7 @@
       ["CID", textOr(latest.cid, "—")],
       [
         "QCI",
-        Number.isInteger(latest.qci)
-          ? latest.qci + "（" + qciHint(latest.qci) + "）"
-          : qciHint(undefined),
+        Number.isInteger(latest.qci) ? String(latest.qci) : "—",
       ],
       ["下行 AMBR", ambrText(latest.dl_kbps)],
       ["上行 AMBR", ambrText(latest.ul_kbps)],
