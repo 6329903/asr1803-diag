@@ -1,0 +1,67 @@
+name: Publish verified pc-v0.1.11
+on:
+  push:
+    branches: ['release/publish-pc-v0.1.11-f4b88c8']
+permissions: {}
+jobs:
+  publish:
+    if: github.repository == '6329903/asr1803-diag' && github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Check exact build, stage draft, verify attachment and publish only pc-v0.1.11
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: 6329903/asr1803-diag
+        run: |
+          set -euo pipefail
+          tag=pc-v0.1.11
+          commit=f4b88c86a40f99cd10a1cbfc4c2b3c2b696bdb40
+          api="repos/$GH_REPO"
+          test "$(gh api "$api/commits/main" --jq .sha)" = "$commit"
+          gh api "$api/actions/runs/52028403815" | jq -e --arg c "$commit" '.head_sha==$c and .head_branch=="main" and .conclusion=="success"'
+          gh api "$api/actions/runs/52028450155" | jq -e '.head_sha=="d4155e3f219af9551a699a5721030e5b7118fa6e" and .conclusion=="success"'
+          gh api "$api/actions/artifacts/17943691011" | jq -e '.workflow_run.id==52028450155 and .name=="windows-0.1.11-verified" and .expired==false'
+          gh api "$api/actions/artifacts/17943691011/zip" > checked.zip
+          echo '6e3397a748987aced36b3d1b9172755b50ea4ba89d58e4022c47b9022fc090f0  checked.zip' | sha256sum -c -
+          test "$(unzip -Z1 checked.zip)" = 'asr1803-diag.exe'
+          unzip -p checked.zip asr1803-diag.exe > asr1803-diag.exe
+          digest=3a81dc68e29d4e4ef64669a7e8358216955e89204af8da7348d2cc36652d4250
+          echo "$digest  asr1803-diag.exe" | sha256sum -c -
+          cat > notes.md <<'NOTES'
+          ## 电脑版 0.1.11 · Windows 10/11 x64
+          
+          下载 **`asr1803-diag.exe`**，校验 SHA-256 后双击运行。单文件免安装，沿用以往的未签名 EXE。驱动签名与应用程序签名相互独立。
+          
+          SHA-256 `3a81dc68e29d4e4ef64669a7e8358216955e89204af8da7348d2cc36652d4250`
+          
+          ### 更新内容
+          
+          - 设备监测与自检报告并排显示，窗口较窄时切换为单栏。USB 驱动、串口质量和软件更新可在工作区切换。
+          - 新增跟随系统、浅色与深色模式，读数、电量和状态平滑过渡。系统要求减少动态效果时关闭动画。
+          - 信号仪表量程 −120 至 −50 dBm，超出时保留实际读数，缺失时隐藏指针。同一设备的有效读数变化显示差值。自检分级规则不变。
+          - 修复非有限数值导致检测中断、旧报告覆盖进度或错误、切换设备后迟到的串口结果覆盖新状态，以及更新检查失败时误报已是最新版。
+          - 保持设备只读，无遥测，软件更新仍由用户主动发起。
+          
+          ### 验证范围
+          
+          [双端测试](https://github.com/6329903/asr1803-diag/actions/runs/52028403815)已通过。[Windows 构建](https://github.com/6329903/asr1803-diag/actions/runs/52028450155)已验证打包内容和本地页面启动。仅随包提供既有固定清单所需的 x64 串口和网卡驱动，核对了安装脚本与 INF 摘要、文件和目录签名、发布者及内核签名目录归属。未安装驱动，未接入真实设备或 USB 串口，未做真机升级验收。
+          
+          [使用说明](https://github.com/6329903/asr1803-diag/blob/f4b88c86a40f99cd10a1cbfc4c2b3c2b696bdb40/README.md) · [更新日志](https://github.com/6329903/asr1803-diag/blob/f4b88c86a40f99cd10a1cbfc4c2b3c2b696bdb40/CHANGELOG.md)
+          NOTES
+          gh api "$api/git/matching-refs/tags/$tag" | jq -e 'length==0'
+          gh api "$api/releases?per_page=100" | jq -e --arg t "$tag" '([.[]|select(.tag_name==$t)]|length)==0 and ([.[]|select(.draft==false and .prerelease==false and (.tag_name|startswith("pc-v")))]|first|.tag_name)=="pc-v0.1.10"'
+          gh release create "$tag" asr1803-diag.exe --target "$commit" --draft --title '电脑版 0.1.11（Windows）' --notes-file notes.md
+          id="$(gh api "$api/releases?per_page=100" | jq -er --arg t "$tag" --arg c "$commit" '[.[]|select(.draft and .tag_name==$t and .target_commitish==$c)] | if length==1 then .[0].id else error("Missing or ambiguous draft") end')"
+          gh api "$api/releases/$id" | jq -e --arg d "sha256:$digest" --rawfile notes notes.md '.draft and (.prerelease==false) and (.assets|length)==1 and .assets[0].name=="asr1803-diag.exe" and .assets[0].state=="uploaded" and .assets[0].digest==$d and ((.body|gsub("\\r";"")|rtrimstr("\n"))==($notes|rtrimstr("\n")))'
+          test "$(gh api "$api/commits/main" --jq .sha)" = "$commit"
+          gh api "$api/git/matching-refs/tags/$tag" | jq -e 'length==0'
+          gh api --method PATCH "$api/releases/$id" -F draft=false --jq '.html_url'
+          test "$(gh api "$api/commits/$tag" --jq .sha)" = "$commit"
+          gh api "$api/releases/tags/$tag" | jq -e --arg d "sha256:$digest" '.draft==false and .prerelease==false and .assets[0].digest==$d'
+          curl --retry 3 --fail --location --proto '=https' --proto-redir '=https' "https://github.com/$GH_REPO/releases/download/$tag/asr1803-diag.exe" -o downloaded.exe
+          echo "$digest  downloaded.exe" | sha256sum -c -
